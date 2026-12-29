@@ -28,27 +28,216 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.EnsureCreated();
+    db.Database.ExecuteSqlRaw("""
+        CREATE TABLE IF NOT EXISTS "Roles" (
+            "Id" SERIAL PRIMARY KEY,
+            "Name" TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS "RoleAttributes" (
+            "Id" SERIAL PRIMARY KEY,
+            "Name" TEXT NOT NULL,
+            "RoleId" INT NOT NULL REFERENCES "Roles"("Id") ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS "Players" (
+            "Id" SERIAL PRIMARY KEY,
+            "Name" TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS "PlayerRoles" (
+            "Id" SERIAL PRIMARY KEY,
+            "PlayerId" INT NOT NULL REFERENCES "Players"("Id") ON DELETE CASCADE,
+            "RoleId" INT NOT NULL REFERENCES "Roles"("Id") ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS "PlayerAttributeRatings" (
+            "Id" SERIAL PRIMARY KEY,
+            "PlayerRoleId" INT NOT NULL REFERENCES "PlayerRoles"("Id") ON DELETE CASCADE,
+            "RoleAttributeId" INT NOT NULL REFERENCES "RoleAttributes"("Id") ON DELETE CASCADE,
+            "Score" INT NOT NULL
+        );
+    """);
 }
 
 app.UseCors();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "healthy", runtime = ".NET 10" }));
 
-app.MapGet("/api/todos", async (AppDbContext db) =>
-    await db.Todos.OrderByDescending(t => t.Id).ToListAsync());
+// ================= ROLES & ATTRIBUTES =================
 
-app.MapPost("/api/todos", async (TodoItem item, AppDbContext db) =>
+app.MapGet("/api/roles", async (AppDbContext db) =>
 {
-    db.Todos.Add(item);
-    await db.SaveChangesAsync();
-    return Results.Created($"/api/todos/{item.Id}", item);
+    var roles = await db.Roles
+        .Include(r => r.Attributes)
+        .OrderBy(r => r.Id)
+        .Select(r => new
+        {
+            r.Id,
+            r.Name,
+            Attributes = r.Attributes.Select(a => new { a.Id, a.Name }).ToList()
+        })
+        .ToListAsync();
+    return Results.Ok(roles);
 });
 
-app.MapDelete("/api/todos/{id:int}", async (int id, AppDbContext db) =>
+app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
 {
-    var todo = await db.Todos.FindAsync(id);
-    if (todo is null) return Results.NotFound();
-    db.Todos.Remove(todo);
+    if (string.IsNullOrWhiteSpace(dto.Name))
+        return Results.BadRequest("Role name is required.");
+
+    var role = new Role
+    {
+        Name = dto.Name.Trim(),
+        Attributes = dto.Attributes
+            .Where(a => !string.IsNullOrWhiteSpace(a))
+            .Select(a => new RoleAttribute { Name = a.Trim() })
+            .ToList()
+    };
+
+    db.Roles.Add(role);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/roles/{role.Id}", new { role.Id, role.Name });
+});
+
+app.MapPost("/api/roles/{roleId:int}/attributes", async (int roleId, AddAttributeDto dto, AppDbContext db) =>
+{
+    var role = await db.Roles.FindAsync(roleId);
+    if (role is null) return Results.NotFound();
+    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest("Attribute name required.");
+
+    var attr = new RoleAttribute { Name = dto.Name.Trim(), RoleId = roleId };
+    db.RoleAttributes.Add(attr);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/roles/{roleId}/attributes/{attr.Id}", new { attr.Id, attr.Name });
+});
+
+app.MapDelete("/api/roles/{id:int}", async (int id, AppDbContext db) =>
+{
+    var role = await db.Roles.FindAsync(id);
+    if (role is null) return Results.NotFound();
+    db.Roles.Remove(role);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+// ================= PLAYERS & ROLE RATINGS =================
+
+app.MapGet("/api/players", async (AppDbContext db) =>
+{
+    var players = await db.Players
+        .Include(p => p.PlayerRoles)
+            .ThenInclude(pr => pr.Role)
+                .ThenInclude(r => r.Attributes)
+        .Include(p => p.PlayerRoles)
+            .ThenInclude(pr => pr.Ratings)
+        .OrderBy(p => p.Id)
+        .Select(p => new
+        {
+            p.Id,
+            p.Name,
+            Roles = p.PlayerRoles.Select(pr => new
+            {
+                PlayerRoleId = pr.Id,
+                pr.RoleId,
+                RoleName = pr.Role.Name,
+                Attributes = pr.Role.Attributes.Select(attr => new
+                {
+                    AttributeId = attr.Id,
+                    AttributeName = attr.Name,
+                    Score = pr.Ratings
+                        .Where(rt => rt.RoleAttributeId == attr.Id)
+                        .Select(rt => (int?)rt.Score)
+                        .FirstOrDefault() ?? 5
+                }).ToList()
+            }).ToList()
+        })
+        .ToListAsync();
+
+    return Results.Ok(players);
+});
+
+app.MapPost("/api/players", async (CreatePlayerDto dto, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(dto.Name))
+        return Results.BadRequest("Player name is required.");
+
+    var player = new Player { Name = dto.Name.Trim() };
+    db.Players.Add(player);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/players/{player.Id}", new { player.Id, player.Name });
+});
+
+app.MapPost("/api/players/{playerId:int}/roles", async (int playerId, AssignPlayerRoleDto dto, AppDbContext db) =>
+{
+    var player = await db.Players.FindAsync(playerId);
+    var role = await db.Roles.Include(r => r.Attributes).FirstOrDefaultAsync(r => r.Id == dto.RoleId);
+    if (player is null || role is null) return Results.NotFound();
+
+    var exists = await db.PlayerRoles.AnyAsync(pr => pr.PlayerId == playerId && pr.RoleId == dto.RoleId);
+    if (exists) return Results.BadRequest("Role already assigned to this player.");
+
+    var playerRole = new PlayerRole
+    {
+        PlayerId = playerId,
+        RoleId = dto.RoleId,
+        Ratings = role.Attributes.Select(attr =>
+        {
+            var incoming = dto.Ratings?.FirstOrDefault(r => r.AttributeId == attr.Id);
+            var clampedScore = Math.Clamp(incoming?.Score ?? 5, 1, 10);
+            return new PlayerAttributeRating
+            {
+                RoleAttributeId = attr.Id,
+                Score = clampedScore
+            };
+        }).ToList()
+    };
+
+    db.PlayerRoles.Add(playerRole);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { playerRole.Id });
+});
+
+app.MapPut("/api/player-roles/{playerRoleId:int}/ratings", async (int playerRoleId, List<AttributeScoreDto> ratings, AppDbContext db) =>
+{
+    var playerRole = await db.PlayerRoles
+        .Include(pr => pr.Ratings)
+        .FirstOrDefaultAsync(pr => pr.Id == playerRoleId);
+
+    if (playerRole is null) return Results.NotFound();
+
+    foreach (var item in ratings)
+    {
+        var score = Math.Clamp(item.Score, 1, 10);
+        var existing = playerRole.Ratings.FirstOrDefault(r => r.RoleAttributeId == item.AttributeId);
+        if (existing is not null)
+        {
+            existing.Score = score;
+        }
+        else
+        {
+            playerRole.Ratings.Add(new PlayerAttributeRating
+            {
+                RoleAttributeId = item.AttributeId,
+                Score = score
+            });
+        }
+    }
+
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapDelete("/api/player-roles/{playerRoleId:int}", async (int playerRoleId, AppDbContext db) =>
+{
+    var pr = await db.PlayerRoles.FindAsync(playerRoleId);
+    if (pr is null) return Results.NotFound();
+    db.PlayerRoles.Remove(pr);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapDelete("/api/players/{id:int}", async (int id, AppDbContext db) =>
+{
+    var player = await db.Players.FindAsync(id);
+    if (player is null) return Results.NotFound();
+    db.Players.Remove(player);
     await db.SaveChangesAsync();
     return Results.NoContent();
 });
@@ -67,14 +256,60 @@ static string BuildNpgsqlConnectionString(string input)
     return $"Host={uri.Host};Port={port};Database={uri.AbsolutePath.TrimStart('/')};Username={userInfo[0]};Password={userInfo[1]};SSL Mode=Prefer;Trust Server Certificate=true";
 }
 
-public class TodoItem
+// ================= ENTITIES & DTOs =================
+
+public class Role
 {
     public int Id { get; set; }
-    public string Title { get; set; } = string.Empty;
-    public bool IsCompleted { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public List<RoleAttribute> Attributes { get; set; } = [];
 }
+
+public class RoleAttribute
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int RoleId { get; set; }
+    public Role Role { get; set; } = null!;
+}
+
+public class Player
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public List<PlayerRole> PlayerRoles { get; set; } = [];
+}
+
+public class PlayerRole
+{
+    public int Id { get; set; }
+    public int PlayerId { get; set; }
+    public Player Player { get; set; } = null!;
+    public int RoleId { get; set; }
+    public Role Role { get; set; } = null!;
+    public List<PlayerAttributeRating> Ratings { get; set; } = [];
+}
+
+public class PlayerAttributeRating
+{
+    public int Id { get; set; }
+    public int PlayerRoleId { get; set; }
+    public PlayerRole PlayerRole { get; set; } = null!;
+    public int RoleAttributeId { get; set; }
+    public RoleAttribute RoleAttribute { get; set; } = null!;
+    public int Score { get; set; }
+}
+public record CreateRoleDto(string Name, List<string> Attributes);
+public record AddAttributeDto(string Name);
+public record CreatePlayerDto(string Name);
+public record AttributeScoreDto(int AttributeId, int Score);
+public record AssignPlayerRoleDto(int RoleId, List<AttributeScoreDto>? Ratings);
 
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
-    public DbSet<TodoItem> Todos => Set<TodoItem>();
+    public DbSet<Role> Roles => Set<Role>();
+    public DbSet<RoleAttribute> RoleAttributes => Set<RoleAttribute>();
+    public DbSet<Player> Players => Set<Player>();
+    public DbSet<PlayerRole> PlayerRoles => Set<PlayerRole>();
+    public DbSet<PlayerAttributeRating> PlayerAttributeRatings => Set<PlayerAttributeRating>();
 }
