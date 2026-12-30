@@ -34,6 +34,11 @@ using (var scope = app.Services.CreateScope())
             "Id" SERIAL PRIMARY KEY,
             "Name" TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS "RoleLinks" (
+    "Id" SERIAL PRIMARY KEY,
+    "SourceRoleId" INT NOT NULL REFERENCES "Roles"("Id") ON DELETE CASCADE,
+    "TargetRoleId" INT NOT NULL REFERENCES "Roles"("Id") ON DELETE CASCADE,
+    UNIQUE ("SourceRoleId", "TargetRoleId"));
         CREATE TABLE IF NOT EXISTS "RoleAttributes" (
             "Id" SERIAL PRIMARY KEY,
             "Name" TEXT NOT NULL,
@@ -65,6 +70,8 @@ using (var scope = app.Services.CreateScope())
             "AttributeName" TEXT NOT NULL,
             "Score" INT NOT NULL
         );
+        
+        ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "LinkedRoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;
     """);
 }
 
@@ -78,12 +85,20 @@ app.MapGet("/api/roles", async (AppDbContext db) =>
 {
     var roles = await db.Roles
         .Include(r => r.Attributes)
+        .Include(r => r.LinkedRoles)
+            .ThenInclude(rl => rl.TargetRole)
         .OrderBy(r => r.Id)
         .Select(r => new
         {
             r.Id,
             r.Name,
-            Attributes = r.Attributes.Select(a => new { a.Id, a.Name }).ToList()
+            Attributes = r.Attributes.Select(a => new { a.Id, a.Name }).ToList(),
+            LinkedRoles = r.LinkedRoles.Select(rl => new
+            {
+                LinkId = rl.Id,
+                RoleId = rl.TargetRoleId,
+                RoleName = rl.TargetRole.Name
+            }).ToList()
         })
         .ToListAsync();
     return Results.Ok(roles);
@@ -106,6 +121,33 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
     db.Roles.Add(role);
     await db.SaveChangesAsync();
     return Results.Created("/api/roles/" + role.Id, new { role.Id, role.Name });
+});
+
+app.MapPost("/api/roles/{id:int}/links", async (int id, AddRoleLinkDto dto, AppDbContext db) =>
+{
+    if (id == dto.TargetRoleId)
+        return Results.BadRequest("A role cannot link to itself.");
+
+    var sourceExists = await db.Roles.AnyAsync(r => r.Id == id);
+    var targetExists = await db.Roles.AnyAsync(r => r.Id == dto.TargetRoleId);
+    if (!sourceExists || !targetExists) return Results.NotFound();
+
+    var alreadyLinked = await db.RoleLinks.AnyAsync(rl => rl.SourceRoleId == id && rl.TargetRoleId == dto.TargetRoleId);
+    if (alreadyLinked) return Results.BadRequest("Role is already linked.");
+
+    var link = new RoleLink { SourceRoleId = id, TargetRoleId = dto.TargetRoleId };
+    db.RoleLinks.Add(link);
+    await db.SaveChangesAsync();
+    return Results.Created("/api/roles/" + id + "/links/" + link.Id, new { link.Id });
+});
+
+app.MapDelete("/api/role-links/{linkId:int}", async (int linkId, AppDbContext db) =>
+{
+    var link = await db.RoleLinks.FindAsync(linkId);
+    if (link is null) return Results.NotFound();
+    db.RoleLinks.Remove(link);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
 });
 
 app.MapPost("/api/roles/{roleId:int}/attributes", async (int roleId, AddAttributeDto dto, AppDbContext db) =>
@@ -302,6 +344,16 @@ public class Role
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public List<RoleAttribute> Attributes { get; set; } = [];
+    public List<RoleLink> LinkedRoles { get; set; } = [];
+}
+
+public class RoleLink
+{
+    public int Id { get; set; }
+    public int SourceRoleId { get; set; }
+    public Role SourceRole { get; set; } = null!;
+    public int TargetRoleId { get; set; }
+    public Role TargetRole { get; set; } = null!;
 }
 
 public class RoleAttribute
@@ -368,9 +420,27 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 {
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<RoleAttribute> RoleAttributes => Set<RoleAttribute>();
+    public DbSet<RoleLink> RoleLinks => Set<RoleLink>();
     public DbSet<Player> Players => Set<Player>();
     public DbSet<PlayerRole> PlayerRoles => Set<PlayerRole>();
     public DbSet<PlayerAttributeRating> PlayerAttributeRatings => Set<PlayerAttributeRating>();
     public DbSet<RatingSnapshot> RatingSnapshots => Set<RatingSnapshot>();
     public DbSet<RatingSnapshotItem> RatingSnapshotItems => Set<RatingSnapshotItem>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<RoleLink>()
+            .HasOne(rl => rl.SourceRole)
+            .WithMany(r => r.LinkedRoles)
+            .HasForeignKey(rl => rl.SourceRoleId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<RoleLink>()
+            .HasOne(rl => rl.TargetRole)
+            .WithMany()
+            .HasForeignKey(rl => rl.TargetRoleId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
 }
+
+public record AddRoleLinkDto(int TargetRoleId);

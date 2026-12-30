@@ -76,6 +76,7 @@ function RolesScreen({ roles, onRefresh }) {
   const [attrInput, setAttrInput] = useState('');
   const [draftAttrs, setDraftAttrs] = useState([]);
   const [extraAttrByRole, setExtraAttrByRole] = useState({});
+  const [selectedLinkByRole, setSelectedLinkByRole] = useState({});
 
   const addDraftAttr = () => {
     const trimmed = attrInput.trim();
@@ -87,6 +88,7 @@ function RolesScreen({ roles, onRefresh }) {
   const removeDraftAttr = (name) => {
     setDraftAttrs(draftAttrs.filter((a) => a !== name));
   };
+
   const createRole = async (e) => {
     e.preventDefault();
     if (!roleName.trim()) return;
@@ -109,6 +111,23 @@ function RolesScreen({ roles, onRefresh }) {
       body: JSON.stringify({ name }),
     });
     setExtraAttrByRole({ ...extraAttrByRole, [roleId]: '' });
+    onRefresh();
+  };
+
+  const addRoleLink = async (sourceRoleId) => {
+    const targetRoleId = Number(selectedLinkByRole[sourceRoleId]);
+    if (!targetRoleId) return;
+    await fetch(API_URL + '/api/roles/' + sourceRoleId + '/links', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetRoleId }),
+    });
+    setSelectedLinkByRole({ ...selectedLinkByRole, [sourceRoleId]: '' });
+    onRefresh();
+  };
+
+  const removeRoleLink = async (linkId) => {
+    await fetch(API_URL + '/api/role-links/' + linkId, { method: 'DELETE' });
     onRefresh();
   };
 
@@ -178,40 +197,93 @@ function RolesScreen({ roles, onRefresh }) {
       {roles.length === 0 && <p style={{ color: '#6b7280' }}>No roles created yet.</p>}
 
       <div style={{ display: 'grid', gap: 12 }}>
-        {roles.map((role) => (
-          <div key={role.id} style={cardStyle}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: '1.1rem' }}>{role.name}</strong>
-              <button onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>Delete Role</button>
-            </div>
+        {roles.map((role) => {
+          const linkedList = role.linkedRoles || [];
+          const alreadyLinkedIds = new Set(linkedList.map((l) => l.roleId));
+          const linkableRoles = roles.filter((r) => r.id !== role.id && !alreadyLinkedIds.has(r.id));
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0' }}>
-              {role.attributes.length === 0 ? (
-                <span style={{ color: '#6b7280', fontSize: '0.9rem' }}>No attributes yet</span>
-              ) : (
-                role.attributes.map((a) => (
-                  <span key={a.id} style={chipStyle}>{a.name}</span>
-                ))
-              )}
-            </div>
+          return (
+            <div key={role.id} style={cardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '1.1rem' }}>{role.name}</strong>
+                <button onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>Delete Role</button>
+              </div>
 
-            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-              <input
-                value={extraAttrByRole[role.id] || ''}
-                onChange={(e) => setExtraAttrByRole({ ...extraAttrByRole, [role.id]: e.target.value })}
-                placeholder="Add another attribute..."
-                style={{ ...inputStyle, padding: '6px 10px', fontSize: '0.9rem' }}
-              />
-              <button onClick={() => addAttributeToExistingRole(role.id)} style={secondaryBtnStyle}>
-                Add
-              </button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0' }}>
+                {role.attributes.length === 0 ? (
+                  <span style={{ color: '#6b7280', fontSize: '0.9rem' }}>No attributes yet</span>
+                ) : (
+                  role.attributes.map((a) => (
+                    <span key={a.id} style={chipStyle}>{a.name}</span>
+                  ))
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <input
+                  value={extraAttrByRole[role.id] || ''}
+                  onChange={(e) => setExtraAttrByRole({ ...extraAttrByRole, [role.id]: e.target.value })}
+                  placeholder="Add another attribute..."
+                  style={{ ...inputStyle, padding: '6px 10px', fontSize: '0.9rem' }}
+                />
+                <button onClick={() => addAttributeToExistingRole(role.id)} style={secondaryBtnStyle}>
+                  Add
+                </button>
+              </div>
+
+              {/* Link multiple roles for one-way bonus */}
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #e5e7eb' }}>
+                <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: 6 }}>
+                  Linked Bonus Roles (one-way sum added to {role.name}):
+                </div>
+
+                {linkedList.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                    {linkedList.map((lnk) => (
+                      <span key={lnk.linkId} style={{ ...chipStyle, background: '#dcfce7', color: '#166534' }}>
+                        + {lnk.RoleName || lnk.roleName}{' '}
+                        <button
+                          type="button"
+                          onClick={() => removeRoleLink(lnk.linkId)}
+                          style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold', color: '#166534' }}
+                        >
+                          x
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <select
+                    value={selectedLinkByRole[role.id] || ''}
+                    onChange={(e) => setSelectedLinkByRole({ ...selectedLinkByRole, [role.id]: e.target.value })}
+                    style={{ ...inputStyle, padding: '6px 10px', fontSize: '0.9rem' }}
+                  >
+                    <option value="">-- Select role to link --</option>
+                    {linkableRoles.map((r) => (
+                      <option key={r.id} value={r.id}>{r.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => addRoleLink(role.id)}
+                    disabled={!selectedLinkByRole[role.id]}
+                    style={secondaryBtnStyle}
+                  >
+                    + Link Role
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
 }
+
+
 
 function SnapshotHistoryPanel({ historyList }) {
   return (
@@ -455,6 +527,7 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     </div>
   );
 }
+
 function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
   const [selectedRoleId, setSelectedRoleId] = useState(null);
   const [sortBy, setSortBy] = useState('total');
@@ -466,16 +539,30 @@ function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
     return <p style={{ color: '#6b7280' }}>No roles created yet. Create a role in Tab 1 first.</p>;
   }
 
+  const linkedRoles = activeRole.linkedRoles || [];
+  const linkedNames = linkedRoles.map((l) => l.roleName || l.RoleName).join(' + ');
+
   const playersInRole = players
     .map((p) => {
       const pr = p.roles.find((r) => r.roleId === activeRole.id);
       if (!pr) return null;
-      const total = pr.attributes.reduce((sum, a) => sum + a.score, 0);
+
+      const baseSum = pr.attributes.reduce((sum, a) => sum + a.score, 0);
+
+      let bonus = 0;
+      for (const lnk of linkedRoles) {
+        const linkedPr = p.roles.find((r) => r.roleId === lnk.roleId);
+        if (linkedPr) {
+          bonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
+        }
+      }
+
       return {
         playerId: p.id,
         playerName: p.name,
         attributes: pr.attributes,
-        total,
+        bonus,
+        total: baseSum + bonus,
       };
     })
     .filter(Boolean);
@@ -495,6 +582,8 @@ function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
       comparison = a.playerName.localeCompare(b.playerName);
     } else if (sortBy === 'total') {
       comparison = a.total - b.total;
+    } else if (sortBy === 'bonus') {
+      comparison = a.bonus - b.bonus;
     } else {
       const aVal = a.attributes.find((attr) => attr.attributeId === Number(sortBy))?.score ?? 0;
       const bVal = b.attributes.find((attr) => attr.attributeId === Number(sortBy))?.score ?? 0;
@@ -529,6 +618,11 @@ function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
         <div>
           <strong style={{ fontSize: '1.15rem' }}>{activeRole.name}</strong>
           <span style={{ color: '#6b7280', marginLeft: 8 }}>({sortedPlayers.length} players)</span>
+          {linkedRoles.length > 0 && (
+            <span style={{ ...chipStyle, marginLeft: 10, background: '#dcfce7', color: '#166534' }}>
+              + Bonus from {linkedNames}
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -540,6 +634,7 @@ function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
           >
             <option value="total">Total Score</option>
             <option value="name">Player Name</option>
+            {linkedRoles.length > 0 && <option value="bonus">Bonus ({linkedNames})</option>}
             {activeRole.attributes.map((attr) => (
               <option key={attr.id} value={String(attr.id)}>{attr.name}</option>
             ))}
@@ -569,6 +664,11 @@ function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
                     {attr.name}{sortIndicator(String(attr.id))}
                   </th>
                 ))}
+                {linkedRoles.length > 0 && (
+                  <th onClick={() => handleHeaderSort('bonus')} style={{ ...thStyle, color: '#166534' }}>
+                    Bonus ({linkedNames}){sortIndicator('bonus')}
+                  </th>
+                )}
                 <th onClick={() => handleHeaderSort('total')} style={thStyle}>
                   Total{sortIndicator('total')}
                 </th>
@@ -594,6 +694,11 @@ function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
                       </td>
                     );
                   })}
+                  {linkedRoles.length > 0 && (
+                    <td style={{ ...tdStyle, color: '#166534', fontWeight: 600 }}>
+                      +{row.bonus}
+                    </td>
+                  )}
                   <td style={{ ...tdStyle, fontWeight: 700 }}>{row.total}</td>
                 </tr>
               ))}
@@ -604,6 +709,8 @@ function PlayersByRoleScreen({ roles, players, onSelectPlayer }) {
     </div>
   );
 }
+
+
 
 const cardStyle = {
   border: '1px solid #d1d5db',
