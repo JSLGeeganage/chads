@@ -415,6 +415,21 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
         .Include(t => t.Selection)
         .Include(t => t.TeamPlayers)
             .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.PlayerRoles)
+                    .ThenInclude(pr => pr.Role)
+                        .ThenInclude(r => r.Attributes)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.PlayerRoles)
+                    .ThenInclude(pr => pr.Role)
+                        .ThenInclude(r => r.LinkedRoles)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.PlayerRoles)
+                    .ThenInclude(pr => pr.Ratings)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.TeamAssignments)
         .Include(t => t.TeamPlayers)
             .ThenInclude(tp => tp.Role)
         .FirstOrDefaultAsync(t => t.Id == teamId);
@@ -446,6 +461,22 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
     if (playerBattingRoles.Count == 0)
         return Results.BadRequest("Player must have a Batting Role assigned before joining a team.");
 
+    int CalcRolePoints(Player p, int? roleId)
+    {
+        if (!roleId.HasValue) return 0;
+        var pr = p.PlayerRoles.FirstOrDefault(x => x.RoleId == roleId.Value);
+        if (pr is null) return 0;
+
+        var baseSum = pr.Role.Attributes.Sum(a => pr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
+        var linkedSum = pr.Role.LinkedRoles.Sum(lnk =>
+        {
+            var linkedPr = p.PlayerRoles.FirstOrDefault(x => x.RoleId == lnk.TargetRoleId);
+            return linkedPr is null ? 0 : linkedPr.Role.Attributes.Sum(a => linkedPr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
+        });
+        var perfBonus = p.TeamAssignments.Sum(ta => ta.Performance);
+        return baseSum + linkedSum + perfBonus;
+    }
+
     Role chosenBattingRole;
     var selectedTabPr = dto.RoleId.HasValue
         ? player.PlayerRoles.FirstOrDefault(pr => pr.RoleId == dto.RoleId.Value)
@@ -457,24 +488,16 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
     }
     else
     {
-        var perfBonus = player.TeamAssignments.Sum(ta => ta.Performance);
         chosenBattingRole = playerBattingRoles
-            .OrderByDescending(pr =>
-            {
-                var baseSum = pr.Role.Attributes.Sum(a => pr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
-                var linkedSum = pr.Role.LinkedRoles.Sum(lnk =>
-                {
-                    var linkedPr = player.PlayerRoles.FirstOrDefault(x => x.RoleId == lnk.TargetRoleId);
-                    return linkedPr is null ? 0 : linkedPr.Role.Attributes.Sum(a => linkedPr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
-                });
-                return baseSum + linkedSum + perfBonus;
-            })
+            .OrderByDescending(pr => CalcRolePoints(player, pr.RoleId))
             .First().Role;
     }
 
     int minPos = Math.Clamp(chosenBattingRole.MinPosition ?? 1, 1, 11);
     int maxPos = Math.Clamp(chosenBattingRole.MaxPosition ?? 11, 1, 11);
     if (minPos > maxPos) (minPos, maxPos) = (maxPos, minPos);
+
+    TeamPlayer newlyAdded;
 
     if (dto.ReplaceTeamPlayerId.HasValue)
     {
@@ -483,77 +506,93 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
             return Results.BadRequest("Selected player to replace is no longer in this team.");
 
         int freedPosition = toReplace.Position ?? minPos;
+        team.TeamPlayers.Remove(toReplace);
         db.TeamPlayers.Remove(toReplace);
 
-        var replacement = new TeamPlayer
+        newlyAdded = new TeamPlayer
         {
             TeamId = teamId,
             PlayerId = dto.PlayerId,
+            Player = player,
             BattingRoleId = chosenBattingRole.Id,
             RoleId = dto.RoleId ?? chosenBattingRole.Id,
             Position = freedPosition,
             Performance = 0
         };
-        db.TeamPlayers.Add(replacement);
-        await db.SaveChangesAsync();
-        return Results.Ok(new { replacement.Id, replacement.Position });
+        team.TeamPlayers.Add(newlyAdded);
     }
-
-    if (team.TeamPlayers.Count >= 11)
-        return Results.BadRequest("Team already has the maximum of 11 players.");
-
-    var takenPositions = team.TeamPlayers
-        .Where(tp => tp.Position.HasValue)
-        .Select(tp => tp.Position!.Value)
-        .ToHashSet();
-
-    int? openSlot = null;
-    for (int pos = minPos; pos <= maxPos; pos++)
+    else
     {
-        if (!takenPositions.Contains(pos))
+        if (team.TeamPlayers.Count >= 11)
+            return Results.BadRequest("Team already has the maximum of 11 players.");
+
+        var takenPositions = team.TeamPlayers
+            .Where(tp => tp.Position.HasValue)
+            .Select(tp => tp.Position!.Value)
+            .ToHashSet();
+
+        int? openSlot = null;
+        for (int pos = minPos; pos <= maxPos; pos++)
         {
-            openSlot = pos;
-            break;
-        }
-    }
-
-    if (openSlot is null)
-    {
-        var occupants = team.TeamPlayers
-            .Where(tp => tp.Position.HasValue && tp.Position.Value >= minPos && tp.Position.Value <= maxPos)
-            .OrderBy(tp => tp.Position)
-            .Select(tp => new
+            if (!takenPositions.Contains(pos))
             {
-                TeamPlayerId = tp.Id,
-                tp.PlayerId,
-                PlayerName = tp.Player.Name,
-                Position = tp.Position!.Value,
-                RoleName = tp.Role != null ? tp.Role.Name : "Player"
-            })
-            .ToList();
+                openSlot = pos;
+                break;
+            }
+        }
 
-        return Results.Conflict(new
+        if (openSlot is null)
         {
-            message = $"All positions ({minPos}–{maxPos}) for {chosenBattingRole.Name} are taken.",
-            battingRoleName = chosenBattingRole.Name,
-            minPosition = minPos,
-            maxPosition = maxPos,
-            occupants
-        });
+            var occupants = team.TeamPlayers
+                .Where(tp => tp.Position.HasValue && tp.Position.Value >= minPos && tp.Position.Value <= maxPos)
+                .OrderBy(tp => tp.Position)
+                .Select(tp => new
+                {
+                    TeamPlayerId = tp.Id,
+                    tp.PlayerId,
+                    PlayerName = tp.Player.Name,
+                    Position = tp.Position!.Value,
+                    RoleName = tp.Role != null ? tp.Role.Name : "Player"
+                })
+                .ToList();
+
+            return Results.Conflict(new
+            {
+                message = $"All positions ({minPos}–{maxPos}) for {chosenBattingRole.Name} are taken.",
+                battingRoleName = chosenBattingRole.Name,
+                minPosition = minPos,
+                maxPosition = maxPos,
+                occupants
+            });
+        }
+
+        newlyAdded = new TeamPlayer
+        {
+            TeamId = teamId,
+            PlayerId = dto.PlayerId,
+            Player = player,
+            BattingRoleId = chosenBattingRole.Id,
+            RoleId = dto.RoleId ?? chosenBattingRole.Id,
+            Position = openSlot.Value,
+            Performance = 0
+        };
+        team.TeamPlayers.Add(newlyAdded);
     }
 
-    var tp = new TeamPlayer
+    // Reorder all players in [minPos..maxPos] descending by their Batting Role points
+    var playersInRange = team.TeamPlayers
+        .Where(tp => tp.Position.HasValue && tp.Position.Value >= minPos && tp.Position.Value <= maxPos)
+        .OrderByDescending(tp => CalcRolePoints(tp.Player, tp.BattingRoleId ?? tp.RoleId))
+        .ThenBy(tp => tp.Position)
+        .ToList();
+
+    for (int i = 0; i < playersInRange.Count; i++)
     {
-        TeamId = teamId,
-        PlayerId = dto.PlayerId,
-        BattingRoleId = chosenBattingRole.Id,
-        RoleId = dto.RoleId ?? chosenBattingRole.Id,
-        Position = openSlot.Value,
-        Performance = 0
-    };
-    db.TeamPlayers.Add(tp);
+        playersInRange[i].Position = minPos + i;
+    }
+
     await db.SaveChangesAsync();
-    return Results.Ok(new { tp.Id, tp.Position });
+    return Results.Ok(new { newlyAdded.Id, newlyAdded.Position });
 });
 
 app.MapPut("/api/team-players/{teamPlayerId:int}/performance", async (int teamPlayerId, UpdatePerformanceDto dto, AppDbContext db) =>
