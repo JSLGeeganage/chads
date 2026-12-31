@@ -70,9 +70,27 @@ using (var scope = app.Services.CreateScope())
             "AttributeName" TEXT NOT NULL,
             "Score" INT NOT NULL
         );
-        
+        CREATE TABLE IF NOT EXISTS "Selections" (
+            "Id" SERIAL PRIMARY KEY,
+            "Name" TEXT NOT NULL,
+            "IsActive" BOOLEAN NOT NULL DEFAULT TRUE
+        );
+        CREATE TABLE IF NOT EXISTS "SelectionTeams" (
+            "Id" SERIAL PRIMARY KEY,
+            "SelectionId" INT NOT NULL REFERENCES "Selections"("Id") ON DELETE CASCADE,
+            "Name" TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS "TeamPlayers" (
+            "Id" SERIAL PRIMARY KEY,
+            "TeamId" INT NOT NULL REFERENCES "SelectionTeams"("Id") ON DELETE CASCADE,
+            "PlayerId" INT NOT NULL REFERENCES "Players"("Id") ON DELETE CASCADE,
+            "Performance" INT NOT NULL DEFAULT 5,
+            UNIQUE ("TeamId", "PlayerId")
+        );
         ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "LinkedRoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;
+
     """);
+    
 }
 
 app.UseCors();
@@ -183,6 +201,9 @@ app.MapGet("/api/players", async (AppDbContext db) =>
         .Include(p => p.PlayerRoles)
             .ThenInclude(pr => pr.Snapshots)
                 .ThenInclude(s => s.Items)
+        .Include(p => p.TeamAssignments)
+            .ThenInclude(tp => tp.Team)
+                .ThenInclude(t => t.Selection)
         .OrderBy(p => p.Id)
         .ToListAsync();
 
@@ -190,6 +211,16 @@ app.MapGet("/api/players", async (AppDbContext db) =>
     {
         p.Id,
         p.Name,
+        TeamAssignments = p.TeamAssignments.Select(tp => new
+        {
+            TeamPlayerId = tp.Id,
+            tp.TeamId,
+            TeamName = tp.Team.Name,
+            SelectionId = tp.Team.SelectionId,
+            SelectionName = tp.Team.Selection.Name,
+            SelectionIsActive = tp.Team.Selection.IsActive,
+            tp.Performance
+        }).ToList(),
         Roles = p.PlayerRoles.Select(pr => new
         {
             PlayerRoleId = pr.Id,
@@ -199,8 +230,7 @@ app.MapGet("/api/players", async (AppDbContext db) =>
             {
                 AttributeId = attr.Id,
                 AttributeName = attr.Name,
-                Score = pr.Ratings
-                    .FirstOrDefault(rt => rt.RoleAttributeId == attr.Id)?.Score ?? 5
+                Score = pr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == attr.Id)?.Score ?? 5
             }).ToList(),
             History = pr.Snapshots
                 .OrderByDescending(s => s.ChangedAt)
@@ -208,11 +238,7 @@ app.MapGet("/api/players", async (AppDbContext db) =>
                 {
                     s.Id,
                     s.ChangedAt,
-                    Items = s.Items.Select(i => new
-                    {
-                        i.AttributeName,
-                        i.Score
-                    }).ToList()
+                    Items = s.Items.Select(i => new { i.AttributeName, i.Score }).ToList()
                 }).ToList()
         }).ToList()
     }).ToList();
@@ -260,6 +286,136 @@ app.MapPost("/api/players/{playerId:int}/roles", async (int playerId, AssignPlay
     await db.SaveChangesAsync();
     return Results.Ok(new { playerRole.Id });
 });
+
+// ================= SELECTIONS & TEAMS =================
+
+app.MapGet("/api/selections", async (AppDbContext db) =>
+{
+    var list = await db.Selections
+        .Include(s => s.Teams)
+            .ThenInclude(t => t.TeamPlayers)
+                .ThenInclude(tp => tp.Player)
+        .OrderByDescending(s => s.IsActive)
+        .ThenBy(s => s.Id)
+        .ToListAsync();
+
+    var result = list.Select(s => new
+    {
+        s.Id,
+        s.Name,
+        s.IsActive,
+        Teams = s.Teams.OrderBy(t => t.Id).Select(t => new
+        {
+            t.Id,
+            t.Name,
+            Players = t.TeamPlayers.OrderBy(tp => tp.Id).Select(tp => new
+            {
+                TeamPlayerId = tp.Id,
+                tp.PlayerId,
+                PlayerName = tp.Player.Name,
+                tp.Performance
+            }).ToList()
+        }).ToList()
+    }).ToList();
+
+    return Results.Ok(result);
+});
+
+app.MapPost("/api/selections", async (CreateSelectionDto dto, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(dto.Name))
+        return Results.BadRequest("Selection name is required.");
+
+    var sel = new Selection { Name = dto.Name.Trim(), IsActive = true };
+    db.Selections.Add(sel);
+    await db.SaveChangesAsync();
+    return Results.Created("/api/selections/" + sel.Id, new { sel.Id, sel.Name, sel.IsActive });
+});
+
+app.MapPut("/api/selections/{id:int}/status", async (int id, UpdateSelectionStatusDto dto, AppDbContext db) =>
+{
+    var sel = await db.Selections.FindAsync(id);
+    if (sel is null) return Results.NotFound();
+    sel.IsActive = dto.IsActive;
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapDelete("/api/selections/{id:int}", async (int id, AppDbContext db) =>
+{
+    var sel = await db.Selections.FindAsync(id);
+    if (sel is null) return Results.NotFound();
+    db.Selections.Remove(sel);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapPost("/api/selections/{selectionId:int}/teams", async (int selectionId, CreateTeamDto dto, AppDbContext db) =>
+{
+    var sel = await db.Selections.FindAsync(selectionId);
+    if (sel is null) return Results.NotFound();
+    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest("Team name is required.");
+
+    var team = new SelectionTeam { SelectionId = selectionId, Name = dto.Name.Trim() };
+    db.SelectionTeams.Add(team);
+    await db.SaveChangesAsync();
+    return Results.Created("/api/teams/" + team.Id, new { team.Id, team.Name });
+});
+
+app.MapDelete("/api/teams/{teamId:int}", async (int teamId, AppDbContext db) =>
+{
+    var team = await db.SelectionTeams.FindAsync(teamId);
+    if (team is null) return Results.NotFound();
+    db.SelectionTeams.Remove(team);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlayerDto dto, AppDbContext db) =>
+{
+    var team = await db.SelectionTeams
+        .Include(t => t.Selection)
+        .Include(t => t.TeamPlayers)
+        .FirstOrDefaultAsync(t => t.Id == teamId);
+
+    if (team is null) return Results.NotFound("Team not found.");
+    if (!team.Selection.IsActive) return Results.BadRequest("Cannot assign players to an inactive selection.");
+    if (team.TeamPlayers.Count >= 11) return Results.BadRequest("Team already has the maximum of 11 players.");
+
+    // Enforce: player can only be in ONE team within the same selection
+    var alreadyInSelection = await db.TeamPlayers
+        .AnyAsync(tp => tp.PlayerId == dto.PlayerId && tp.Team.SelectionId == team.SelectionId);
+
+    if (alreadyInSelection)
+        return Results.BadRequest("Player is already assigned to a team in this selection.");
+
+    var playerExists = await db.Players.AnyAsync(p => p.Id == dto.PlayerId);
+    if (!playerExists) return Results.NotFound("Player not found.");
+
+    var tp = new TeamPlayer { TeamId = teamId, PlayerId = dto.PlayerId, Performance = 5 };
+    db.TeamPlayers.Add(tp);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { tp.Id });
+});
+
+app.MapPut("/api/team-players/{teamPlayerId:int}/performance", async (int teamPlayerId, UpdatePerformanceDto dto, AppDbContext db) =>
+{
+    var tp = await db.TeamPlayers.FindAsync(teamPlayerId);
+    if (tp is null) return Results.NotFound();
+    tp.Performance = Math.Clamp(dto.Performance, 1, 10);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapDelete("/api/team-players/{teamPlayerId:int}", async (int teamPlayerId, AppDbContext db) =>
+{
+    var tp = await db.TeamPlayers.FindAsync(teamPlayerId);
+    if (tp is null) return Results.NotFound();
+    db.TeamPlayers.Remove(tp);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
 
 app.MapPut("/api/player-roles/{playerRoleId:int}/ratings", async (int playerRoleId, List<AttributeScoreDto> ratings, AppDbContext db) =>
 {
@@ -369,6 +525,7 @@ public class Player
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public List<PlayerRole> PlayerRoles { get; set; } = [];
+    public List<TeamPlayer> TeamAssignments { get; set; } = [];
 }
 
 public class PlayerRole
@@ -416,6 +573,38 @@ public record CreatePlayerDto(string Name);
 public record AttributeScoreDto(int AttributeId, int Score);
 public record AssignPlayerRoleDto(int RoleId, List<AttributeScoreDto>? Ratings);
 
+public class Selection
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+    public List<SelectionTeam> Teams { get; set; } = [];
+}
+
+public class SelectionTeam
+{
+    public int Id { get; set; }
+    public int SelectionId { get; set; }
+    public Selection Selection { get; set; } = null!;
+    public string Name { get; set; } = string.Empty;
+    public List<TeamPlayer> TeamPlayers { get; set; } = [];
+}
+
+public class TeamPlayer
+{
+    public int Id { get; set; }
+    public int TeamId { get; set; }
+    public SelectionTeam Team { get; set; } = null!;
+    public int PlayerId { get; set; }
+    public Player Player { get; set; } = null!;
+    public int Performance { get; set; } = 5;
+}
+
+public record CreateSelectionDto(string Name);
+public record UpdateSelectionStatusDto(bool IsActive);
+public record CreateTeamDto(string Name);
+public record AssignTeamPlayerDto(int PlayerId);
+public record UpdatePerformanceDto(int Performance);
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Role> Roles => Set<Role>();
@@ -426,6 +615,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PlayerAttributeRating> PlayerAttributeRatings => Set<PlayerAttributeRating>();
     public DbSet<RatingSnapshot> RatingSnapshots => Set<RatingSnapshot>();
     public DbSet<RatingSnapshotItem> RatingSnapshotItems => Set<RatingSnapshotItem>();
+
+public DbSet<Selection> Selections => Set<Selection>();
+    public DbSet<SelectionTeam> SelectionTeams => Set<SelectionTeam>();
+    public DbSet<TeamPlayer> TeamPlayers => Set<TeamPlayer>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
