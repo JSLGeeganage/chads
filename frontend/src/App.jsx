@@ -865,7 +865,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
   const [selectionName, setSelectionName] = useState('');
   const [teamNameBySelection, setTeamNameBySelection] = useState({});
 
-  const getRoleTotalForPlayer = (playerId, roleId) => {
+  const getRolePointsForPlayer = (playerId, roleId) => {
     if (!roleId) return null;
     const player = players.find((p) => p.id === playerId);
     const role = roles.find((r) => r.id === roleId);
@@ -968,7 +968,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
               <button onClick={() => addTeam(sel.id)} style={secondaryBtnStyle}>+ Add Team</button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
               {sel.teams.map((team) => (
                 <div key={team.id} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -988,7 +988,10 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
                         );
                       }
 
-                      const roleTotal = getRoleTotalForPlayer(tp.playerId, tp.roleId);
+                      const battingRolePts = getRolePointsForPlayer(tp.playerId, tp.battingRoleId);
+                      const selectedRolePts = getRolePointsForPlayer(tp.playerId, tp.roleId);
+                      const showDistinctSelectedRole = tp.roleId && tp.roleId !== tp.battingRoleId;
+
                       return (
                         <div key={pos} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: '#fff', padding: '7px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
                           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
@@ -998,13 +1001,39 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
                                 <button type="button" onClick={() => onOpenPlayerFromTeam(tp.playerId, tp.teamPlayerId)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
                                   {tp.playerName}
                                 </button>
-                                {tp.roleName && (
-                                  <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>{tp.roleName}</span>
+
+                                {/* 1. Batting Role (shown first after player name) */}
+                                {tp.battingRoleName && (
+                                  <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e', fontSize: '0.75rem', padding: '2px 8px' }}>
+                                    {tp.battingRoleName}{battingRolePts !== null ? ` (${battingRolePts} pts)` : ''}
+                                  </span>
+                                )}
+
+                                {/* 2. Selected Role (shown after Batting Role if selected from a non-batting tab) */}
+                                {showDistinctSelectedRole && tp.roleName && (
+                                  <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>
+                                    {tp.roleName}{selectedRolePts !== null ? ` (${selectedRolePts} pts)` : ''}
+                                  </span>
                                 )}
                               </div>
-                              <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
-                                {roleTotal !== null && <span style={{ marginRight: 8 }}>Total: <strong>{roleTotal}</strong></span>}
-                                <span>Perf: <strong>{tp.performance}/10</strong></span>
+
+                              {/* Separate Point summary line + Performance (only shown when > 0) */}
+                              <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 3 }}>
+                                {tp.battingRoleName && battingRolePts !== null && (
+                                  <span style={{ marginRight: 10 }}>
+                                    {tp.battingRoleName} Point: <strong>{battingRolePts}</strong>
+                                  </span>
+                                )}
+                                {showDistinctSelectedRole && tp.roleName && selectedRolePts !== null && (
+                                  <span style={{ marginRight: 10 }}>
+                                    {tp.roleName} Point: <strong>{selectedRolePts}</strong>
+                                  </span>
+                                )}
+                                {tp.performance > 0 && (
+                                  <span>
+                                    Perf: <strong>{tp.performance}/10</strong>
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
