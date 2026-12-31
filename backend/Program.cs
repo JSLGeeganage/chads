@@ -89,7 +89,10 @@ using (var scope = app.Services.CreateScope())
         );
         ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "LinkedRoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;
         ALTER TABLE "TeamPlayers" ADD COLUMN IF NOT EXISTS "RoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;
-
+        ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "IsBattingRole" BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "MinPosition" INT NULL;
+        ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "MaxPosition" INT NULL;
+        ALTER TABLE "TeamPlayers" ADD COLUMN IF NOT EXISTS "Position" INT NULL;
     """);
     
 }
@@ -111,6 +114,9 @@ app.MapGet("/api/roles", async (AppDbContext db) =>
         {
             r.Id,
             r.Name,
+            r.IsBattingRole,
+            r.MinPosition,
+            r.MaxPosition,
             Attributes = r.Attributes.Select(a => new { a.Id, a.Name }).ToList(),
             LinkedRoles = r.LinkedRoles.Select(rl => new
             {
@@ -128,9 +134,22 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
     if (string.IsNullOrWhiteSpace(dto.Name))
         return Results.BadRequest("Role name is required.");
 
+    int? minPos = null;
+    int? maxPos = null;
+    if (dto.IsBattingRole)
+    {
+        var rawMin = Math.Clamp(dto.MinPosition ?? 1, 1, 11);
+        var rawMax = Math.Clamp(dto.MaxPosition ?? 11, 1, 11);
+        minPos = Math.Min(rawMin, rawMax);
+        maxPos = Math.Max(rawMin, rawMax);
+    }
+
     var role = new Role
     {
         Name = dto.Name.Trim(),
+        IsBattingRole = dto.IsBattingRole,
+        MinPosition = minPos,
+        MaxPosition = maxPos,
         Attributes = dto.Attributes
             .Where(a => !string.IsNullOrWhiteSpace(a))
             .Select(a => new RoleAttribute { Name = a.Trim() })
@@ -141,6 +160,7 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
     await db.SaveChangesAsync();
     return Results.Created("/api/roles/" + role.Id, new { role.Id, role.Name });
 });
+
 
 app.MapPost("/api/roles/{id:int}/links", async (int id, AddRoleLinkDto dto, AppDbContext db) =>
 {
@@ -312,21 +332,24 @@ app.MapGet("/api/selections", async (AppDbContext db) =>
         {
             t.Id,
             t.Name,
-            Players = t.TeamPlayers.OrderBy(tp => tp.Id).Select(tp => new
-            {
-                TeamPlayerId = tp.Id,
-                tp.PlayerId,
-                PlayerName = tp.Player.Name,
-                tp.RoleId,
-                RoleName = tp.Role != null ? tp.Role.Name : null,
-                tp.Performance
-            }).ToList()
+            Players = t.TeamPlayers
+                .OrderBy(tp => tp.Position ?? 99)
+                .ThenBy(tp => tp.Id)
+                .Select(tp => new
+                {
+                    TeamPlayerId = tp.Id,
+                    tp.PlayerId,
+                    PlayerName = tp.Player.Name,
+                    tp.RoleId,
+                    RoleName = tp.Role != null ? tp.Role.Name : null,
+                    tp.Position,
+                    tp.Performance
+                }).ToList()
         }).ToList()
     }).ToList();
 
     return Results.Ok(result);
 });
-
 
 app.MapPost("/api/selections", async (CreateSelectionDto dto, AppDbContext db) =>
 {
@@ -383,11 +406,13 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
     var team = await db.SelectionTeams
         .Include(t => t.Selection)
         .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Role)
         .FirstOrDefaultAsync(t => t.Id == teamId);
 
     if (team is null) return Results.NotFound("Team not found.");
     if (!team.Selection.IsActive) return Results.BadRequest("Cannot assign players to an inactive selection.");
-    if (team.TeamPlayers.Count >= 11) return Results.BadRequest("Team already has the maximum of 11 players.");
 
     var alreadyInSelection = await db.TeamPlayers
         .AnyAsync(tp => tp.PlayerId == dto.PlayerId && tp.Team.SelectionId == team.SelectionId);
@@ -395,21 +420,137 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
     if (alreadyInSelection)
         return Results.BadRequest("Player is already assigned to a team in this selection.");
 
-    var playerExists = await db.Players.AnyAsync(p => p.Id == dto.PlayerId);
-    if (!playerExists) return Results.NotFound("Player not found.");
+    var player = await db.Players
+        .Include(p => p.PlayerRoles)
+            .ThenInclude(pr => pr.Role)
+                .ThenInclude(r => r.Attributes)
+        .Include(p => p.PlayerRoles)
+            .ThenInclude(pr => pr.Role)
+                .ThenInclude(r => r.LinkedRoles)
+        .Include(p => p.PlayerRoles)
+            .ThenInclude(pr => pr.Ratings)
+        .Include(p => p.TeamAssignments)
+        .FirstOrDefaultAsync(p => p.Id == dto.PlayerId);
+
+    if (player is null) return Results.NotFound("Player not found.");
+
+    // 1. Player MUST have at least one Batting Role assigned
+    var playerBattingRoles = player.PlayerRoles.Where(pr => pr.Role.IsBattingRole).ToList();
+    if (playerBattingRoles.Count == 0)
+        return Results.BadRequest("Player must have a Batting Role assigned before joining a team.");
+
+    // 2. Determine which Batting Role governs position placement
+    Role chosenBattingRole;
+    var selectedTabPr = dto.RoleId.HasValue
+        ? player.PlayerRoles.FirstOrDefault(pr => pr.RoleId == dto.RoleId.Value)
+        : null;
+
+    if (selectedTabPr is not null && selectedTabPr.Role.IsBattingRole)
+    {
+        chosenBattingRole = selectedTabPr.Role;
+    }
+    else
+    {
+        // Pick the player's Batting Role with the highest total score
+        var perfBonus = player.TeamAssignments.Sum(ta => ta.Performance);
+        chosenBattingRole = playerBattingRoles
+            .OrderByDescending(pr =>
+            {
+                var baseSum = pr.Role.Attributes.Sum(a => pr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
+                var linkedSum = pr.Role.LinkedRoles.Sum(lnk =>
+                {
+                    var linkedPr = player.PlayerRoles.FirstOrDefault(x => x.RoleId == lnk.TargetRoleId);
+                    return linkedPr is null ? 0 : linkedPr.Role.Attributes.Sum(a => linkedPr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
+                });
+                return baseSum + linkedSum + perfBonus;
+            })
+            .First().Role;
+    }
+
+    int minPos = Math.Clamp(chosenBattingRole.MinPosition ?? 1, 1, 11);
+    int maxPos = Math.Clamp(chosenBattingRole.MaxPosition ?? 11, 1, 11);
+    if (minPos > maxPos) (minPos, maxPos) = (maxPos, minPos);
+
+    // 3. If user confirmed replacing an existing player in a conflicted slot
+    if (dto.ReplaceTeamPlayerId.HasValue)
+    {
+        var toReplace = team.TeamPlayers.FirstOrDefault(tp => tp.Id == dto.ReplaceTeamPlayerId.Value);
+        if (toReplace is null)
+            return Results.BadRequest("Selected player to replace is no longer in this team.");
+
+        int freedPosition = toReplace.Position ?? minPos;
+        db.TeamPlayers.Remove(toReplace);
+
+        var replacement = new TeamPlayer
+        {
+            TeamId = teamId,
+            PlayerId = dto.PlayerId,
+            RoleId = dto.RoleId ?? chosenBattingRole.Id,
+            Position = freedPosition,
+            Performance = 5
+        };
+        db.TeamPlayers.Add(replacement);
+        await db.SaveChangesAsync();
+        return Results.Ok(new { replacement.Id, replacement.Position });
+    }
+
+    if (team.TeamPlayers.Count >= 11)
+        return Results.BadRequest("Team already has the maximum of 11 players.");
+
+    // 4. Find first open slot in [minPos..maxPos]
+    var takenPositions = team.TeamPlayers
+        .Where(tp => tp.Position.HasValue)
+        .Select(tp => tp.Position!.Value)
+        .ToHashSet();
+
+    int? openSlot = null;
+    for (int pos = minPos; pos <= maxPos; pos++)
+    {
+        if (!takenPositions.Contains(pos))
+        {
+            openSlot = pos;
+            break;
+        }
+    }
+
+    // 5. If NO position is free in [minPos..maxPos], return 409 Conflict with occupants
+    if (openSlot is null)
+    {
+        var occupants = team.TeamPlayers
+            .Where(tp => tp.Position.HasValue && tp.Position.Value >= minPos && tp.Position.Value <= maxPos)
+            .OrderBy(tp => tp.Position)
+            .Select(tp => new
+            {
+                TeamPlayerId = tp.Id,
+                tp.PlayerId,
+                PlayerName = tp.Player.Name,
+                Position = tp.Position!.Value,
+                RoleName = tp.Role != null ? tp.Role.Name : "Player"
+            })
+            .ToList();
+
+        return Results.Conflict(new
+        {
+            message = $"All positions ({minPos}–{maxPos}) for {chosenBattingRole.Name} are taken.",
+            battingRoleName = chosenBattingRole.Name,
+            minPosition = minPos,
+            maxPosition = maxPos,
+            occupants
+        });
+    }
 
     var tp = new TeamPlayer
     {
         TeamId = teamId,
         PlayerId = dto.PlayerId,
-        RoleId = dto.RoleId,
+        RoleId = dto.RoleId ?? chosenBattingRole.Id,
+        Position = openSlot.Value,
         Performance = 5
     };
     db.TeamPlayers.Add(tp);
     await db.SaveChangesAsync();
-    return Results.Ok(new { tp.Id });
+    return Results.Ok(new { tp.Id, tp.Position });
 });
-
 
 app.MapPut("/api/team-players/{teamPlayerId:int}/performance", async (int teamPlayerId, UpdatePerformanceDto dto, AppDbContext db) =>
 {
@@ -512,6 +653,9 @@ public class Role
 {
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    public bool IsBattingRole { get; set; }
+    public int? MinPosition { get; set; }
+    public int? MaxPosition { get; set; }
     public List<RoleAttribute> Attributes { get; set; } = [];
     public List<RoleLink> LinkedRoles { get; set; } = [];
 }
@@ -580,7 +724,7 @@ public class RatingSnapshotItem
     public int Score { get; set; }
 }
 
-public record CreateRoleDto(string Name, List<string> Attributes);
+public record CreateRoleDto(string Name, List<string> Attributes, bool IsBattingRole = false, int? MinPosition = null, int? MaxPosition = null);
 public record AddAttributeDto(string Name);
 public record CreatePlayerDto(string Name);
 public record AttributeScoreDto(int AttributeId, int Score);
@@ -612,9 +756,10 @@ public class TeamPlayer
     public Player Player { get; set; } = null!;
     public int? RoleId { get; set; }
     public Role? Role { get; set; }
+    public int? Position { get; set; }
     public int Performance { get; set; } = 5;
 }
-public record AssignTeamPlayerDto(int PlayerId, int? RoleId);
+public record AssignTeamPlayerDto(int PlayerId, int? RoleId, int? ReplaceTeamPlayerId = null);
 public record CreateSelectionDto(string Name);
 public record UpdateSelectionStatusDto(bool IsActive);
 public record CreateTeamDto(string Name);

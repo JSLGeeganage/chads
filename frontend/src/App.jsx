@@ -95,8 +95,12 @@ export default function App() {
     </div>
   );
 }
+
 function RolesScreen({ roles, onRefresh }) {
   const [roleName, setRoleName] = useState('');
+  const [isBattingRole, setIsBattingRole] = useState(false);
+  const [minPosition, setMinPosition] = useState(1);
+  const [maxPosition, setMaxPosition] = useState(11);
   const [attrInput, setAttrInput] = useState('');
   const [draftAttrs, setDraftAttrs] = useState([]);
   const [extraAttrByRole, setExtraAttrByRole] = useState({});
@@ -115,9 +119,18 @@ function RolesScreen({ roles, onRefresh }) {
     await fetch(API_URL + '/api/roles', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: roleName, attributes: draftAttrs }),
+      body: JSON.stringify({
+        name: roleName,
+        attributes: draftAttrs,
+        isBattingRole,
+        minPosition: isBattingRole ? Number(minPosition) : null,
+        maxPosition: isBattingRole ? Number(maxPosition) : null,
+      }),
     });
     setRoleName('');
+    setIsBattingRole(false);
+    setMinPosition(1);
+    setMaxPosition(11);
     setDraftAttrs([]);
     onRefresh();
   };
@@ -163,15 +176,51 @@ function RolesScreen({ roles, onRefresh }) {
         <form onSubmit={createRole}>
           <div style={{ marginBottom: 12 }}>
             <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Role Name</label>
-            <input value={roleName} onChange={(e) => setRoleName(e.target.value)} placeholder="e.g., Striker, Midfielder" style={inputStyle} />
+            <input value={roleName} onChange={(e) => setRoleName(e.target.value)} placeholder="e.g., Opener, Finisher, Bowler" style={inputStyle} />
           </div>
+
+          <div style={{ marginBottom: 12, padding: 10, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, cursor: 'pointer' }}>
+              <input type="checkbox" checked={isBattingRole} onChange={(e) => setIsBattingRole(e.target.checked)} />
+              Is Batting Role (child of Role with batting position range 1–11)
+            </label>
+
+            {isBattingRole && (
+              <div style={{ display: 'flex', gap: 16, marginTop: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600 }}>Min Position (1–11)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="11"
+                    value={minPosition}
+                    onChange={(e) => setMinPosition(Math.max(1, Math.min(11, Number(e.target.value) || 1)))}
+                    style={{ width: 80, padding: '6px 8px', borderRadius: 6, border: '1px solid #9ca3af' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600 }}>Max Position (1–11)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="11"
+                    value={maxPosition}
+                    onChange={(e) => setMaxPosition(Math.max(1, Math.min(11, Number(e.target.value) || 11)))}
+                    style={{ width: 80, padding: '6px 8px', borderRadius: 6, border: '1px solid #9ca3af' }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           <div style={{ marginBottom: 12 }}>
             <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Assign Attributes</label>
             <div style={{ display: 'flex', gap: 8 }}>
-              <input value={attrInput} onChange={(e) => setAttrInput(e.target.value)} placeholder="e.g., Pace, Passing" style={inputStyle} />
+              <input value={attrInput} onChange={(e) => setAttrInput(e.target.value)} placeholder="e.g., Timing, Power, Technique" style={inputStyle} />
               <button type="button" onClick={addDraftAttr} style={secondaryBtnStyle}>+ Add Attribute</button>
             </div>
           </div>
+
           {draftAttrs.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
               {draftAttrs.map((attr) => (
@@ -193,17 +242,27 @@ function RolesScreen({ roles, onRefresh }) {
           const linkableRoles = roles.filter((r) => r.id !== role.id && !alreadyLinkedIds.has(r.id));
           return (
             <div key={role.id} style={cardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: '1.1rem' }}>{role.name}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <strong style={{ fontSize: '1.1rem' }}>{role.name}</strong>
+                  {role.isBattingRole && (
+                    <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e' }}>
+                      Batting Role (Pos {role.minPosition}–{role.maxPosition})
+                    </span>
+                  )}
+                </div>
                 <button onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>Delete Role</button>
               </div>
+
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0' }}>
                 {role.attributes.map((a) => <span key={a.id} style={chipStyle}>{a.name}</span>)}
               </div>
+
               <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                 <input value={extraAttrByRole[role.id] || ''} onChange={(e) => setExtraAttrByRole({ ...extraAttrByRole, [role.id]: e.target.value })} placeholder="Add another attribute..." style={inputStyle} />
                 <button onClick={() => addAttributeToExistingRole(role.id)} style={secondaryBtnStyle}>Add</button>
               </div>
+
               <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #e5e7eb' }}>
                 <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: 6 }}>Linked Bonus Roles (one-way sum added to {role.name}):</div>
                 {linkedList.length > 0 && (
@@ -230,6 +289,7 @@ function RolesScreen({ roles, onRefresh }) {
     </div>
   );
 }
+
 function PlayersScreen({ players, roles, focusedPlayerId, focusedTeamPlayerId, onClearFocus, onRefresh }) {
   const [playerName, setPlayerName] = useState('');
   const [selectedRoleByPlayer, setSelectedRoleByPlayer] = useState({});
@@ -441,6 +501,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
   const [sortDir, setSortDir] = useState('desc');
   const [openMenuPlayerId, setOpenMenuPlayerId] = useState(null);
   const [hoveredSelectionId, setHoveredSelectionId] = useState(null);
+  const [conflictModal, setConflictModal] = useState(null);
 
   const activeSelections = selections.filter((s) => s.isActive);
 
@@ -465,16 +526,36 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     return baseSum + linkedBonus + perfBonus;
   };
 
-const assignToTeam = async (teamId, playerId) => {
+  const assignToTeam = async (teamId, playerId, replaceTeamPlayerId = null) => {
     const res = await fetch(API_URL + '/api/teams/' + teamId + '/players', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ playerId, roleId: activeRole.id }),
+      body: JSON.stringify({
+        playerId,
+        roleId: activeRole.id,
+        replaceTeamPlayerId,
+      }),
     });
+
+    if (res.status === 409) {
+      const data = await res.json();
+      setConflictModal({
+        teamId,
+        playerId,
+        incomingPlayerName: players.find((p) => p.id === playerId)?.name || 'Player',
+        ...data,
+      });
+      setOpenMenuPlayerId(null);
+      setHoveredSelectionId(null);
+      return;
+    }
+
     if (!res.ok) {
       alert(await res.text());
       return;
     }
+
+    setConflictModal(null);
     setOpenMenuPlayerId(null);
     setHoveredSelectionId(null);
     await onRefresh();
@@ -741,6 +822,41 @@ const assignToTeam = async (teamId, playerId) => {
           </tbody>
         </table>
       </div>
+            {conflictModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: 16 }}>
+          <div style={{ background: '#fff', borderRadius: 12, maxWidth: 460, width: '100%', padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.25)' }}>
+            <h3 style={{ marginTop: 0, color: '#991b1b' }}>No Open Batting Position ({conflictModal.minPosition}–{conflictModal.maxPosition})</h3>
+            <p style={{ fontSize: '0.95rem', color: '#334155' }}>
+              <strong>{conflictModal.incomingPlayerName}</strong> requires a position between{' '}
+              <strong>#{conflictModal.minPosition}</strong> and <strong>#{conflictModal.maxPosition}</strong> ({conflictModal.battingRoleName}), which are all occupied.
+              Choose a player below to replace, or cancel:
+            </p>
+            <div style={{ display: 'grid', gap: 8, margin: '14px 0' }}>
+              {conflictModal.occupants.map((occ) => (
+                <div key={occ.teamPlayerId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8 }}>
+                  <div>
+                    <span style={{ fontWeight: 700, marginRight: 8 }}>#{occ.Position || occ.position}</span>
+                    <strong>{occ.PlayerName || occ.playerName}</strong>
+                    <span style={{ fontSize: '0.8rem', color: '#64748b', marginLeft: 6 }}>({occ.RoleName || occ.roleName})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => assignToTeam(conflictModal.teamId, conflictModal.playerId, occ.TeamPlayerId || occ.teamPlayerId)}
+                    style={primaryBtnStyle}
+                  >
+                    Replace
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" onClick={() => setConflictModal(null)} style={secondaryBtnStyle}>
+                Cancel Selection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -762,9 +878,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
     let linkedBonus = 0;
     for (const lnk of role.linkedRoles || []) {
       const linkedPr = player.roles.find((r) => r.roleId === lnk.roleId);
-      if (linkedPr) {
-        linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
-      }
+      if (linkedPr) linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
     }
     const perfBonus = (player.teamAssignments || []).reduce((sum, ta) => sum + ta.performance, 0);
     return baseSum + linkedBonus + perfBonus;
@@ -820,6 +934,8 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
     onRefresh();
   };
 
+  const slots = Array.from({ length: 11 }, (_, i) => i + 1);
+
   return (
     <div>
       <section style={cardStyle}>
@@ -852,45 +968,51 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
               <button onClick={() => addTeam(sel.id)} style={secondaryBtnStyle}>+ Add Team</button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
               {sel.teams.map((team) => (
                 <div key={team.id} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <strong>{team.name} ({team.players.length}/11)</strong>
                     <button onClick={() => deleteTeam(team.id)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Delete Team</button>
                   </div>
-                  <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0 0', display: 'grid', gap: 6 }}>
-                    {team.players.map((tp) => {
+
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    {slots.map((pos) => {
+                      const tp = team.players.find((p) => p.position === pos);
+                      if (!tp) {
+                        return (
+                          <div key={pos} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fff', padding: '7px 10px', borderRadius: 6, border: '1px dashed #cbd5e1', color: '#94a3b8', fontSize: '0.88rem' }}>
+                            <strong style={{ minWidth: 26 }}>#{pos}</strong>
+                            <span>— Empty Slot —</span>
+                          </div>
+                        );
+                      }
+
                       const roleTotal = getRoleTotalForPlayer(tp.playerId, tp.roleId);
                       return (
-                        <li key={tp.teamPlayerId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: '#fff', padding: '8px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                              <button type="button" onClick={() => onOpenPlayerFromTeam(tp.playerId, tp.teamPlayerId)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
-                                {tp.playerName}
-                              </button>
-                              {tp.roleName && (
-                                <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>
-                                  {tp.roleName}
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: 3 }}>
-                              {roleTotal !== null && (
-                                <span style={{ marginRight: 10 }}>
-                                  Total Marks: <strong>{roleTotal}</strong>
-                                </span>
-                              )}
-                              <span>
-                                Perf: <strong>{tp.performance}/10</strong>
-                              </span>
+                        <div key={pos} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: '#fff', padding: '7px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                            <strong style={{ minWidth: 26, color: '#1e3a8a' }}>#{pos}</strong>
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                                <button type="button" onClick={() => onOpenPlayerFromTeam(tp.playerId, tp.teamPlayerId)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+                                  {tp.playerName}
+                                </button>
+                                {tp.roleName && (
+                                  <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>{tp.roleName}</span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
+                                {roleTotal !== null && <span style={{ marginRight: 8 }}>Total: <strong>{roleTotal}</strong></span>}
+                                <span>Perf: <strong>{tp.performance}/10</strong></span>
+                              </div>
                             </div>
                           </div>
                           <button onClick={() => removePlayerFromTeam(tp.teamPlayerId)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Remove</button>
-                        </li>
+                        </div>
                       );
                     })}
-                  </ul>
+                  </div>
                 </div>
               ))}
             </div>
@@ -900,7 +1022,6 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
     </div>
   );
 }
-
 
 const cardStyle = { border: '1px solid #d1d5db', borderRadius: 10, padding: 16, marginBottom: 16, background: '#fff' };
 const inputStyle = { flex: 1, width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 6, border: '1px solid #9ca3af' };
