@@ -432,21 +432,36 @@ function PlayersScreen({ players, roles, focusedPlayerId, focusedTeamPlayerId, o
     </div>
   );
 }
+
 function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRefresh }) {
-  const [selectedRoleId, setSelectedRoleId] = useState(null);
-  const [sortBy, setSortBy] = useState('total');
+  const [selectedTab, setSelectedTab] = useState('all'); // 'all' or role.id
+  const [sortBy, setSortBy] = useState('overall');
   const [sortDir, setSortDir] = useState('desc');
   const [openMenuPlayerId, setOpenMenuPlayerId] = useState(null);
   const [hoveredSelectionId, setHoveredSelectionId] = useState(null);
 
-  const activeRole = roles.find((r) => r.id === selectedRoleId) || roles[0] || null;
   const activeSelections = selections.filter((s) => s.isActive);
 
-  if (!activeRole) {
-    return <p style={{ color: '#6b7280' }}>No roles created yet.</p>;
+  if (roles.length === 0) {
+    return <p style={{ color: '#6b7280' }}>No roles created yet. Create a role in Tab 1 first.</p>;
   }
 
-  const linkedRoles = activeRole.linkedRoles || [];
+  // Helper: computes a player's total points for a specific role (base + linked roles + team performance)
+  const getPlayerRoleTotal = (player, role) => {
+    const pr = player.roles.find((r) => r.roleId === role.id);
+    if (!pr) return null;
+
+    const baseSum = pr.attributes.reduce((sum, a) => sum + a.score, 0);
+    let linkedBonus = 0;
+    for (const lnk of role.linkedRoles || []) {
+      const linkedPr = player.roles.find((r) => r.roleId === lnk.roleId);
+      if (linkedPr) {
+        linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
+      }
+    }
+    const perfBonus = (player.teamAssignments || []).reduce((sum, ta) => sum + ta.performance, 0);
+    return baseSum + linkedBonus + perfBonus;
+  };
 
   const assignToTeam = async (teamId, playerId) => {
     const res = await fetch(API_URL + '/api/teams/' + teamId + '/players', {
@@ -462,6 +477,119 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     setHoveredSelectionId(null);
     await onRefresh();
   };
+
+  // ==================== VIEW A: "ALL" TAB ====================
+  if (selectedTab === 'all') {
+    const allRows = players.map((p) => {
+      const roleTotals = {};
+      let overallTotal = 0;
+      for (const r of roles) {
+        const val = getPlayerRoleTotal(p, r);
+        roleTotals[r.id] = val;
+        if (val !== null) overallTotal += val;
+      }
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        roleTotals,
+        overallTotal,
+      };
+    });
+
+    const sortedAllRows = [...allRows].sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === 'name') {
+        cmp = a.playerName.localeCompare(b.playerName);
+      } else if (sortBy === 'overall') {
+        cmp = a.overallTotal - b.overallTotal;
+      } else {
+        const aVal = a.roleTotals[Number(sortBy)] ?? -1;
+        const bVal = b.roleTotals[Number(sortBy)] ?? -1;
+        cmp = aVal - bVal;
+      }
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+
+    return (
+      <div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+          <button
+            onClick={() => { setSelectedTab('all'); setSortBy('overall'); setSortDir('desc'); }}
+            style={tabBtnStyle(true)}
+          >
+            All
+          </button>
+          {roles.map((r) => (
+            <button
+              key={r.id}
+              onClick={() => { setSelectedTab(r.id); setSortBy('total'); setSortDir('desc'); setOpenMenuPlayerId(null); }}
+              style={tabBtnStyle(false)}
+            >
+              {r.name}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ ...cardStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <strong style={{ fontSize: '1.15rem' }}>All Roles Summary</strong>
+            <span style={{ color: '#6b7280', marginLeft: 8 }}>({sortedAllRows.length} players)</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <label style={{ fontSize: '0.9rem', fontWeight: 600 }}>Order by:</label>
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #9ca3af' }}>
+              <option value="overall">Overall Total</option>
+              <option value="name">Player Name</option>
+              {roles.map((r) => (
+                <option key={r.id} value={String(r.id)}>{r.name} Total</option>
+              ))}
+            </select>
+            <button type="button" onClick={() => setSortDir(sortDir === 'desc' ? 'asc' : 'desc')} style={secondaryBtnStyle}>
+              {sortDir === 'desc' ? 'High -> Low' : 'Low -> High'}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ overflowX: 'auto', border: '1px solid #d1d5db', borderRadius: 10 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
+            <thead>
+              <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
+                <th style={thStyle}>Player Name</th>
+                {roles.map((r) => (
+                  <th key={r.id} style={thStyle}>{r.name}</th>
+                ))}
+                <th style={thStyle}>Overall Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedAllRows.map((row) => (
+                <tr key={row.playerId} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                  <td style={tdStyle}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPlayer(row.playerId)}
+                      style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                    >
+                      {row.playerName}
+                    </button>
+                  </td>
+                  {roles.map((r) => (
+                    <td key={r.id} style={tdStyle}>
+                      {row.roleTotals[r.id] !== null ? row.roleTotals[r.id] : '-'}
+                    </td>
+                  ))}
+                  <td style={{ ...tdStyle, fontWeight: 700 }}>{row.overallTotal}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+  // ==================== VIEW B: INDIVIDUAL ROLE TAB ====================
+  const activeRole = roles.find((r) => r.id === selectedTab) || roles[0];
+  const linkedRoles = activeRole.linkedRoles || [];
 
   const playersInRole = players
     .map((p) => {
@@ -495,8 +623,18 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+        <button
+          onClick={() => { setSelectedTab('all'); setSortBy('overall'); setSortDir('desc'); setOpenMenuPlayerId(null); }}
+          style={tabBtnStyle(false)}
+        >
+          All
+        </button>
         {roles.map((r) => (
-          <button key={r.id} onClick={() => { setSelectedRoleId(r.id); setSortBy('total'); setSortDir('desc'); }} style={tabBtnStyle(r.id === activeRole.id)}>
+          <button
+            key={r.id}
+            onClick={() => { setSelectedTab(r.id); setSortBy('total'); setSortDir('desc'); setOpenMenuPlayerId(null); }}
+            style={tabBtnStyle(r.id === activeRole.id)}
+          >
             {r.name}
           </button>
         ))}
@@ -537,15 +675,25 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
               return (
                 <tr key={row.playerId} style={{ borderBottom: '1px solid #e5e7eb' }}>
                   <td style={{ ...tdStyle, position: 'relative' }}>
-                    <button type="button" onClick={() => { setOpenMenuPlayerId(isMenuOpen ? null : row.playerId); setHoveredSelectionId(activeSelections[0]?.id ?? null); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+                    <button
+                      type="button"
+                      onClick={() => { setOpenMenuPlayerId(isMenuOpen ? null : row.playerId); setHoveredSelectionId(activeSelections[0]?.id ?? null); }}
+                      style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                    >
                       {row.playerName} ▾
                     </button>
                     {isMenuOpen && (
                       <div style={{ position: 'absolute', left: 12, top: '100%', zIndex: 30, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, boxShadow: '0 8px 20px rgba(0,0,0,0.12)', minWidth: 220, padding: 6 }}>
-                        <button type="button" onClick={() => { setOpenMenuPlayerId(null); onSelectPlayer(row.playerId); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: '#f8fafc', borderRadius: 4, cursor: 'pointer', fontWeight: 600, marginBottom: 4 }}>
+                        <button
+                          type="button"
+                          onClick={() => { setOpenMenuPlayerId(null); onSelectPlayer(row.playerId); }}
+                          style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: '#f8fafc', borderRadius: 4, cursor: 'pointer', fontWeight: 600, marginBottom: 4 }}
+                        >
                           Edit Player Ratings →
                         </button>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b', padding: '4px 8px', borderTop: '1px solid #e2e8f0' }}>Assign to Team:</div>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b', padding: '4px 8px', borderTop: '1px solid #e2e8f0' }}>
+                          Assign to Team:
+                        </div>
                         {activeSelections.map((sel) => {
                           const alreadyInSel = sel.teams.some((t) => t.players.some((tp) => tp.playerId === row.playerId));
                           const isExpanded = hoveredSelectionId === sel.id;
@@ -560,7 +708,13 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
                                   {sel.teams.map((t) => {
                                     const disabled = alreadyInSel || t.players.length >= 11;
                                     return (
-                                      <button key={t.id} type="button" disabled={disabled} onClick={() => assignToTeam(t.id, row.playerId)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: 'none', cursor: disabled ? 'not-allowed' : 'pointer', color: disabled ? '#9ca3af' : '#111827', fontSize: '0.88rem' }}>
+                                      <button
+                                        key={t.id}
+                                        type="button"
+                                        disabled={disabled}
+                                        onClick={() => assignToTeam(t.id, row.playerId)}
+                                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: 'none', cursor: disabled ? 'not-allowed' : 'pointer', color: disabled ? '#9ca3af' : '#111827', fontSize: '0.88rem' }}
+                                      >
                                         {t.name} ({t.players.length}/11)
                                       </button>
                                     );
@@ -588,6 +742,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     </div>
   );
 }
+
 
 function SelectionsScreen({ selections, onRefresh, onOpenPlayerFromTeam }) {
   const [selectionName, setSelectionName] = useState('');
