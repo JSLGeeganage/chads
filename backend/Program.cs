@@ -88,6 +88,7 @@ using (var scope = app.Services.CreateScope())
             UNIQUE ("TeamId", "PlayerId")
         );
         ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "LinkedRoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;
+        ALTER TABLE "TeamPlayers" ADD COLUMN IF NOT EXISTS "RoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;
 
     """);
     
@@ -295,6 +296,9 @@ app.MapGet("/api/selections", async (AppDbContext db) =>
         .Include(s => s.Teams)
             .ThenInclude(t => t.TeamPlayers)
                 .ThenInclude(tp => tp.Player)
+        .Include(s => s.Teams)
+            .ThenInclude(t => t.TeamPlayers)
+                .ThenInclude(tp => tp.Role)
         .OrderByDescending(s => s.IsActive)
         .ThenBy(s => s.Id)
         .ToListAsync();
@@ -313,6 +317,8 @@ app.MapGet("/api/selections", async (AppDbContext db) =>
                 TeamPlayerId = tp.Id,
                 tp.PlayerId,
                 PlayerName = tp.Player.Name,
+                tp.RoleId,
+                RoleName = tp.Role != null ? tp.Role.Name : null,
                 tp.Performance
             }).ToList()
         }).ToList()
@@ -320,6 +326,7 @@ app.MapGet("/api/selections", async (AppDbContext db) =>
 
     return Results.Ok(result);
 });
+
 
 app.MapPost("/api/selections", async (CreateSelectionDto dto, AppDbContext db) =>
 {
@@ -382,7 +389,6 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
     if (!team.Selection.IsActive) return Results.BadRequest("Cannot assign players to an inactive selection.");
     if (team.TeamPlayers.Count >= 11) return Results.BadRequest("Team already has the maximum of 11 players.");
 
-    // Enforce: player can only be in ONE team within the same selection
     var alreadyInSelection = await db.TeamPlayers
         .AnyAsync(tp => tp.PlayerId == dto.PlayerId && tp.Team.SelectionId == team.SelectionId);
 
@@ -392,11 +398,18 @@ app.MapPost("/api/teams/{teamId:int}/players", async (int teamId, AssignTeamPlay
     var playerExists = await db.Players.AnyAsync(p => p.Id == dto.PlayerId);
     if (!playerExists) return Results.NotFound("Player not found.");
 
-    var tp = new TeamPlayer { TeamId = teamId, PlayerId = dto.PlayerId, Performance = 5 };
+    var tp = new TeamPlayer
+    {
+        TeamId = teamId,
+        PlayerId = dto.PlayerId,
+        RoleId = dto.RoleId,
+        Performance = 5
+    };
     db.TeamPlayers.Add(tp);
     await db.SaveChangesAsync();
     return Results.Ok(new { tp.Id });
 });
+
 
 app.MapPut("/api/team-players/{teamPlayerId:int}/performance", async (int teamPlayerId, UpdatePerformanceDto dto, AppDbContext db) =>
 {
@@ -597,13 +610,14 @@ public class TeamPlayer
     public SelectionTeam Team { get; set; } = null!;
     public int PlayerId { get; set; }
     public Player Player { get; set; } = null!;
+    public int? RoleId { get; set; }
+    public Role? Role { get; set; }
     public int Performance { get; set; } = 5;
 }
-
+public record AssignTeamPlayerDto(int PlayerId, int? RoleId);
 public record CreateSelectionDto(string Name);
 public record UpdateSelectionStatusDto(bool IsActive);
 public record CreateTeamDto(string Name);
-public record AssignTeamPlayerDto(int PlayerId);
 public record UpdatePerformanceDto(int Performance);
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {

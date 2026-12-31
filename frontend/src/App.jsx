@@ -86,6 +86,8 @@ export default function App() {
       ) : (
         <SelectionsScreen
           selections={selections}
+          roles={roles}
+          players={players}
           onRefresh={loadAll}
           onOpenPlayerFromTeam={openPlayerFromTeam}
         />
@@ -463,11 +465,11 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     return baseSum + linkedBonus + perfBonus;
   };
 
-  const assignToTeam = async (teamId, playerId) => {
+const assignToTeam = async (teamId, playerId) => {
     const res = await fetch(API_URL + '/api/teams/' + teamId + '/players', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ playerId }),
+      body: JSON.stringify({ playerId, roleId: activeRole.id }),
     });
     if (!res.ok) {
       alert(await res.text());
@@ -743,10 +745,30 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
   );
 }
 
-
-function SelectionsScreen({ selections, onRefresh, onOpenPlayerFromTeam }) {
+function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerFromTeam }) {
   const [selectionName, setSelectionName] = useState('');
   const [teamNameBySelection, setTeamNameBySelection] = useState({});
+
+  const getRoleTotalForPlayer = (playerId, roleId) => {
+    if (!roleId) return null;
+    const player = players.find((p) => p.id === playerId);
+    const role = roles.find((r) => r.id === roleId);
+    if (!player || !role) return null;
+
+    const pr = player.roles.find((r) => r.roleId === roleId);
+    if (!pr) return null;
+
+    const baseSum = pr.attributes.reduce((sum, a) => sum + a.score, 0);
+    let linkedBonus = 0;
+    for (const lnk of role.linkedRoles || []) {
+      const linkedPr = player.roles.find((r) => r.roleId === lnk.roleId);
+      if (linkedPr) {
+        linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
+      }
+    }
+    const perfBonus = (player.teamAssignments || []).reduce((sum, ta) => sum + ta.performance, 0);
+    return baseSum + linkedBonus + perfBonus;
+  };
 
   const createSelection = async (e) => {
     e.preventDefault();
@@ -830,7 +852,7 @@ function SelectionsScreen({ selections, onRefresh, onOpenPlayerFromTeam }) {
               <button onClick={() => addTeam(sel.id)} style={secondaryBtnStyle}>+ Add Team</button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
               {sel.teams.map((team) => (
                 <div key={team.id} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -838,17 +860,36 @@ function SelectionsScreen({ selections, onRefresh, onOpenPlayerFromTeam }) {
                     <button onClick={() => deleteTeam(team.id)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Delete Team</button>
                   </div>
                   <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0 0', display: 'grid', gap: 6 }}>
-                    {team.players.map((tp) => (
-                      <li key={tp.teamPlayerId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fff', padding: '6px 8px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                        <div>
-                          <button type="button" onClick={() => onOpenPlayerFromTeam(tp.playerId, tp.teamPlayerId)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
-                            {tp.playerName}
-                          </button>
-                          <span style={{ fontSize: '0.8rem', color: '#475569', marginLeft: 8 }}>Perf: <strong>{tp.performance}/10</strong></span>
-                        </div>
-                        <button onClick={() => removePlayerFromTeam(tp.teamPlayerId)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Remove</button>
-                      </li>
-                    ))}
+                    {team.players.map((tp) => {
+                      const roleTotal = getRoleTotalForPlayer(tp.playerId, tp.roleId);
+                      return (
+                        <li key={tp.teamPlayerId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: '#fff', padding: '8px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                              <button type="button" onClick={() => onOpenPlayerFromTeam(tp.playerId, tp.teamPlayerId)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+                                {tp.playerName}
+                              </button>
+                              {tp.roleName && (
+                                <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>
+                                  {tp.roleName}
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: 3 }}>
+                              {roleTotal !== null && (
+                                <span style={{ marginRight: 10 }}>
+                                  Total Marks: <strong>{roleTotal}</strong>
+                                </span>
+                              )}
+                              <span>
+                                Perf: <strong>{tp.performance}/10</strong>
+                              </span>
+                            </div>
+                          </div>
+                          <button onClick={() => removePlayerFromTeam(tp.teamPlayerId)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Remove</button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               ))}
