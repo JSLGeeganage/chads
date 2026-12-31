@@ -864,6 +864,30 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
 function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerFromTeam }) {
   const [selectionName, setSelectionName] = useState('');
   const [teamNameBySelection, setTeamNameBySelection] = useState({});
+    const [copyModalSel, setCopyModalSel] = useState(null);
+  const [copyName, setCopyName] = useState('');
+
+  const openCopyModal = (sel) => {
+    setCopyModalSel(sel);
+    setCopyName(sel.name + ' (Copy)');
+  };
+
+  const submitCopySelection = async (e) => {
+    e.preventDefault();
+    if (!copyModalSel || !copyName.trim()) return;
+    const res = await fetch(API_URL + '/api/selections/' + copyModalSel.id + '/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: copyName.trim() }),
+    });
+    if (!res.ok) {
+      alert(await res.text());
+      return;
+    }
+    setCopyModalSel(null);
+    setCopyName('');
+    await onRefresh();
+  };
 
   const getRolePointsForPlayer = (playerId, roleId) => {
     if (!roleId) return null;
@@ -958,6 +982,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
+                <button onClick={() => openCopyModal(sel)} style={secondaryBtnStyle}>Copy</button>
                 <button onClick={() => toggleActive(sel)} style={secondaryBtnStyle}>{sel.isActive ? 'Mark Inactive' : 'Mark Active'}</button>
                 <button onClick={() => deleteSelection(sel.id)} style={dangerBtnStyle}>Delete Selection</button>
               </div>
@@ -1048,6 +1073,33 @@ function SelectionsScreen({ selections, roles, players, onRefresh, onOpenPlayerF
           </div>
         ))}
       </div>
+            {copyModalSel && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: 16 }}>
+          <div style={{ background: '#fff', borderRadius: 12, maxWidth: 420, width: '100%', padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.25)' }}>
+            <h3 style={{ marginTop: 0 }}>Copy Selection: {copyModalSel.name}</h3>
+            <form onSubmit={submitCopySelection}>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
+                New Selection Name
+              </label>
+              <input
+                autoFocus
+                value={copyName}
+                onChange={(e) => setCopyName(e.target.value)}
+                placeholder="Enter new selection name..."
+                style={{ ...inputStyle, marginBottom: 14 }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" onClick={() => setCopyModalSel(null)} style={secondaryBtnStyle}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={!copyName.trim()} style={primaryBtnStyle}>
+                  Create Copy
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

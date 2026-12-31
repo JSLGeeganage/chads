@@ -388,6 +388,41 @@ app.MapDelete("/api/selections/{id:int}", async (int id, AppDbContext db) =>
     return Results.NoContent();
 });
 
+app.MapPost("/api/selections/{id:int}/copy", async (int id, CopySelectionDto dto, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(dto.Name))
+        return Results.BadRequest("New selection name is required.");
+
+    var source = await db.Selections
+        .Include(s => s.Teams)
+            .ThenInclude(t => t.TeamPlayers)
+        .FirstOrDefaultAsync(s => s.Id == id);
+
+    if (source is null) return Results.NotFound();
+
+    var copy = new Selection
+    {
+        Name = dto.Name.Trim(),
+        IsActive = true,
+        Teams = source.Teams.OrderBy(t => t.Id).Select(t => new SelectionTeam
+        {
+            Name = t.Name,
+            TeamPlayers = t.TeamPlayers.OrderBy(tp => tp.Position ?? 99).ThenBy(tp => tp.Id).Select(tp => new TeamPlayer
+            {
+                PlayerId = tp.PlayerId,
+                BattingRoleId = tp.BattingRoleId,
+                RoleId = tp.RoleId,
+                Position = tp.Position,
+                Performance = 0
+            }).ToList()
+        }).ToList()
+    };
+
+    db.Selections.Add(copy);
+    await db.SaveChangesAsync();
+    return Results.Created("/api/selections/" + copy.Id, new { copy.Id, copy.Name, copy.IsActive });
+});
+
 app.MapPost("/api/selections/{selectionId:int}/teams", async (int selectionId, CreateTeamDto dto, AppDbContext db) =>
 {
     var sel = await db.Selections.FindAsync(selectionId);
@@ -842,3 +877,4 @@ public DbSet<Selection> Selections => Set<Selection>();
 }
 
 public record AddRoleLinkDto(int TargetRoleId);
+public record CopySelectionDto(string Name);
