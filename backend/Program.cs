@@ -101,7 +101,22 @@ using (var scope = app.Services.CreateScope())
     "RoleAttributeId" INT NOT NULL REFERENCES "RoleAttributes"("Id") ON DELETE CASCADE,
     "Score" INT NOT NULL DEFAULT 0,
     UNIQUE ("TeamPlayerId", "RoleAttributeId"));
-    ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "DisplayOrder" INT NOT NULL DEFAULT 0;
+    ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "DisplayOrder" INT NOT NULL DEFAULT 0;        CREATE TABLE IF NOT EXISTS "AdminSettings" (
+            "Id" INT PRIMARY KEY,
+            "Password" TEXT NOT NULL
+        );
+        INSERT INTO "AdminSettings" ("Id", "Password")
+        VALUES (1, 'admin')
+        ON CONFLICT ("Id") DO NOTHING;
+
+        CREATE TABLE IF NOT EXISTS "AppUsers" (
+            "Token" VARCHAR(6) PRIMARY KEY,
+            "Username" TEXT UNIQUE,
+            "Password" TEXT,
+            "IsRegistered" BOOLEAN NOT NULL DEFAULT FALSE,
+            "IsActive" BOOLEAN NOT NULL DEFAULT TRUE,
+            "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
 
 
     """);
@@ -919,6 +934,153 @@ app.MapDelete("/api/players/{id:int}", async (int id, AppDbContext db) =>
     return Results.NoContent();
 });
 
+// --- ADMIN & USER AUTH ENDPOINTS ---
+
+app.MapPost("/api/admin/login", async (AdminLoginDto dto, AppDbContext db) =>
+{
+    if (!string.Equals(dto.Username?.Trim(), "admin", StringComparison.OrdinalIgnoreCase))
+        return Results.Unauthorized();
+
+    var admin = await db.AdminSettings.FindAsync(1);
+    var currentPass = admin?.Password ?? "admin";
+    if (dto.Password != currentPass)
+        return Results.Unauthorized();
+
+    return Results.Ok(new { username = "admin" });
+});
+
+app.MapPut("/api/admin/password", async (AdminResetPasswordDto dto, AppDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(dto.NewPassword))
+        return Results.BadRequest("New password cannot be empty.");
+
+    var admin = await db.AdminSettings.FindAsync(1);
+    if (admin is null)
+    {
+        admin = new AdminSetting { Id = 1, Password = dto.NewPassword.Trim() };
+        db.AdminSettings.Add(admin);
+    }
+    else
+    {
+        admin.Password = dto.NewPassword.Trim();
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
+
+app.MapGet("/api/admin/users", async (AppDbContext db) =>
+{
+    var users = await db.AppUsers
+        .OrderByDescending(u => u.CreatedAt)
+        .Select(u => new
+        {
+            u.Token,
+            u.Username,
+            u.IsRegistered,
+            u.IsActive,
+            u.CreatedAt
+        })
+        .ToListAsync();
+    return Results.Ok(users);
+});
+
+app.MapPost("/api/admin/tokens", async (AppDbContext db) =>
+{
+    var existingTokens = (await db.AppUsers.Select(u => u.Token).ToListAsync()).ToHashSet();
+    string token;
+    int attempts = 0;
+    do
+    {
+        token = Random.Shared.Next(100000, 1000000).ToString();
+        attempts++;
+        if (attempts > 5000)
+            return Results.Problem("Unable to generate a unique 6-digit token.");
+    }
+    while (existingTokens.Contains(token));
+
+    var user = new AppUser
+    {
+        Token = token,
+        IsRegistered = false,
+        IsActive = true,
+        CreatedAt = DateTime.UtcNow
+    };
+    db.AppUsers.Add(user);
+    await db.SaveChangesAsync();
+
+    return Results.Created("/api/admin/users/" + token, new { user.Token, user.IsRegistered, user.IsActive, user.CreatedAt });
+});
+
+app.MapPut("/api/admin/users/{token}/status", async (string token, UpdateUserStatusDto dto, AppDbContext db) =>
+{
+    var user = await db.AppUsers.FindAsync(token);
+    if (user is null) return Results.NotFound("User/token not found.");
+
+    user.IsActive = dto.IsActive;
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapDelete("/api/admin/users/{token}", async (string token, AppDbContext db) =>
+{
+    var user = await db.AppUsers.FindAsync(token);
+    if (user is null) return Results.NotFound("User/token not found.");
+
+    db.AppUsers.Remove(user);
+    await db.SaveChangesAsync();
+    return Results.NoContent();
+});
+
+app.MapPost("/api/users/register", async (RegisterUserDto dto, AppDbContext db) =>
+{
+    var cleanToken = dto.Token?.Trim() ?? "";
+    var cleanUser = dto.Username?.Trim() ?? "";
+    var cleanPass = dto.Password ?? "";
+
+    if (cleanToken.Length != 6 || string.IsNullOrWhiteSpace(cleanUser) || string.IsNullOrWhiteSpace(cleanPass))
+        return Results.BadRequest("6-digit token, username, and password are all required.");
+
+    var user = await db.AppUsers.FindAsync(cleanToken);
+    if (user is null)
+        return Results.BadRequest("Invalid token. Please request a valid 6-digit token from Admin.");
+
+    if (!user.IsActive)
+        return Results.BadRequest("This token has been deactivated by Admin.");
+
+    if (user.IsRegistered)
+        return Results.BadRequest("This token has already been used to register an account.");
+
+    var usernameExists = await db.AppUsers.AnyAsync(u => u.Token != cleanToken && u.Username != null && u.Username.ToLower() == cleanUser.ToLower());
+    if (usernameExists)
+        return Results.BadRequest("Username is already taken. Choose another username.");
+
+    user.Username = cleanUser;
+    user.Password = cleanPass;
+    user.IsRegistered = true;
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { user.Token, user.Username });
+});
+
+app.MapPost("/api/users/login", async (UserLoginDto dto, AppDbContext db) =>
+{
+    var cleanUser = dto.Username?.Trim() ?? "";
+    var cleanPass = dto.Password ?? "";
+
+    var user = await db.AppUsers
+        .FirstOrDefaultAsync(u => u.IsRegistered && u.Username != null && u.Username.ToLower() == cleanUser.ToLower());
+
+    if (user is null || user.Password != cleanPass)
+        return Results.BadRequest("Invalid username or password.");
+
+    if (!user.IsActive)
+        return Results.BadRequest("Your account is inactive. Please contact Admin.");
+
+    return Results.Ok(new { user.Token, user.Username });
+});
+
+
 var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
 app.Run("http://0.0.0:" + port);
 
@@ -1078,11 +1240,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PlayerAttributeRating> PlayerAttributeRatings => Set<PlayerAttributeRating>();
     public DbSet<RatingSnapshot> RatingSnapshots => Set<RatingSnapshot>();
     public DbSet<RatingSnapshotItem> RatingSnapshotItems => Set<RatingSnapshotItem>();
-
-public DbSet<Selection> Selections => Set<Selection>();
+    public DbSet<Selection> Selections => Set<Selection>();
     public DbSet<SelectionTeam> SelectionTeams => Set<SelectionTeam>();
     public DbSet<TeamPlayer> TeamPlayers => Set<TeamPlayer>();
-        public DbSet<SelectionPlayerRating> SelectionPlayerRatings => Set<SelectionPlayerRating>();
+    public DbSet<SelectionPlayerRating> SelectionPlayerRatings => Set<SelectionPlayerRating>();
+    public DbSet<AdminSetting> AdminSettings => Set<AdminSetting>();
+    public DbSet<AppUser> AppUsers => Set<AppUser>();
 
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -1106,3 +1269,25 @@ public record CopySelectionDto(string Name);
 public record MoveTeamPlayerDto(int TeamPlayerId, int TargetPosition);
 public record UpdateRoleOrderDto(int DisplayOrder);
 
+public class AdminSetting
+{
+    public int Id { get; set; }
+    public string Password { get; set; } = "admin";
+}
+
+public class AppUser
+{
+    [System.ComponentModel.DataAnnotations.Key]
+    public string Token { get; set; } = string.Empty;
+    public string? Username { get; set; }
+    public string? Password { get; set; }
+    public bool IsRegistered { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public record AdminLoginDto(string Username, string Password);
+public record AdminResetPasswordDto(string NewPassword);
+public record UpdateUserStatusDto(bool IsActive);
+public record RegisterUserDto(string Token, string Username, string Password);
+public record UserLoginDto(string Username, string Password);

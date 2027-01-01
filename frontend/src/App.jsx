@@ -3,6 +3,53 @@
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
 
 export default function App() {
+  const [route, setRoute] = useState(() => window.location.pathname.toLowerCase());
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem('squad_user') || 'null');
+    } catch {
+      return null;
+    }
+  });
+
+  const navigate = (path) => {
+    window.history.pushState({}, '', path);
+    setRoute(path.toLowerCase());
+  };
+
+  useEffect(() => {
+    const onPop = () => setRoute(window.location.pathname.toLowerCase());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const handleUserAuthenticated = (userObj) => {
+    sessionStorage.setItem('squad_user', JSON.stringify(userObj));
+    setCurrentUser(userObj);
+    navigate('/');
+  };
+
+  const handleUserLogout = () => {
+    sessionStorage.removeItem('squad_user');
+    setCurrentUser(null);
+  };
+
+  if (route === '/admin') {
+    return <AdminPortal onNavigate={navigate} />;
+  }
+
+  if (route === '/user') {
+    return <UserRegisterPage onSuccess={handleUserAuthenticated} onNavigate={navigate} />;
+  }
+
+  if (!currentUser) {
+    return <UserLoginPage onSuccess={handleUserAuthenticated} onNavigate={navigate} />;
+  }
+
+  return <MainSquadApp currentUser={currentUser} onLogout={handleUserLogout} onNavigate={navigate} />;
+}
+
+function MainSquadApp({ currentUser, onLogout, onNavigate }){
   const [activeTab, setActiveTab] = useState('roles');
   const [focusedPlayerId, setFocusedPlayerId] = useState(null);
   const [roles, setRoles] = useState([]);
@@ -59,8 +106,16 @@ export default function App() {
 
   return (
     <div style={{ maxWidth: 960, margin: '2rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 24 }}>
-        <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Squad &amp; Role Manager</h1>
+    <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 24 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Squad &amp; Role Manager</h1>
+          <div style={{ fontSize: '0.82rem', color: '#475569', marginTop: 2 }}>
+            Signed in as <strong>{currentUser.username}</strong> (ID: {currentUser.token}) ·{' '}
+            <button type="button" onClick={onLogout} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: '0.82rem' }}>
+              Logout
+            </button>
+          </div>
+        </div>
         <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button disabled={isBusy} onClick={() => setActiveTab('roles')} style={tabBtnStyle(activeTab === 'roles')}>
             1. Roles &amp; Attributes
@@ -382,6 +437,340 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
     </div>
   );
 }
+
+function AdminPortal({ onNavigate }) {
+  const [isAdminAuth, setIsAdminAuth] = useState(false);
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [users, setUsers] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null); // { text, isError }
+
+  const loadUsers = async () => {
+    const res = await fetch(API_URL + '/api/admin/users');
+    if (res.ok) setUsers(await res.json());
+  };
+
+  const handleAdminLogin = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(API_URL + '/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        setMsg({ text: 'Invalid admin username or password.', isError: true });
+        return;
+      }
+      setIsAdminAuth(true);
+      setPassword('');
+      await loadUsers();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (!newPassword.trim()) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(API_URL + '/api/admin/password', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword }),
+      });
+      if (!res.ok) {
+        setMsg({ text: await res.text(), isError: true });
+        return;
+      }
+      setNewPassword('');
+      setMsg({ text: 'Admin password updated successfully.', isError: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateToken = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(API_URL + '/api/admin/tokens', { method: 'POST' });
+      if (!res.ok) {
+        setMsg({ text: 'Failed to generate unique token.', isError: true });
+        return;
+      }
+      const created = await res.json();
+      setMsg({ text: `New 6-digit token created: ${created.token}`, isError: false });
+      await loadUsers();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleUserStatus = async (u) => {
+    setBusy(true);
+    try {
+      await fetch(API_URL + '/api/admin/users/' + u.token + '/status', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isActive: !u.isActive }),
+      });
+      await loadUsers();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteUser = async (token) => {
+    setBusy(true);
+    try {
+      await fetch(API_URL + '/api/admin/users/' + token, { method: 'DELETE' });
+      await loadUsers();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!isAdminAuth) {
+    return (
+      <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+        <div style={cardStyle}>
+          <h2 style={{ marginTop: 0 }}>Admin Login</h2>
+          {msg && (
+            <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: msg.isError ? '#fee2e2' : '#dcfce7', color: msg.isError ? '#991b1b' : '#166534', fontSize: '0.9rem' }}>
+              {msg.text}
+            </div>
+          )}
+          <form onSubmit={handleAdminLogin} style={{ display: 'grid', gap: 12 }}>
+            <div>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
+              <input value={username} onChange={(e) => setUsername(e.target.value)} style={inputStyle} />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Default: admin" style={inputStyle} />
+            </div>
+            <button type="submit" disabled={busy} style={primaryBtnStyle}>{busy ? 'Signing in...' : 'Login as Admin'}</button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ maxWidth: 900, margin: '2rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 20 }}>
+        <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Admin Console</h1>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" onClick={() => onNavigate('/')} style={secondaryBtnStyle}>Go to Main Page</button>
+          <button type="button" onClick={() => setIsAdminAuth(false)} style={dangerBtnStyle}>Admin Logout</button>
+        </div>
+      </header>
+
+      {msg && (
+        <div style={{ padding: '10px 14px', borderRadius: 8, marginBottom: 16, background: msg.isError ? '#fee2e2' : '#dcfce7', color: msg.isError ? '#991b1b' : '#166534', fontWeight: 600 }}>
+          {msg.text}
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 20 }}>
+        <section style={cardStyle}>
+          <h3 style={{ marginTop: 0 }}>Reset Admin Password</h3>
+          <form onSubmit={handleResetPassword} style={{ display: 'flex', gap: 8 }}>
+            <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New admin password..." style={inputStyle} />
+            <button type="submit" disabled={busy || !newPassword.trim()} style={primaryBtnStyle}>{busy ? 'Saving...' : 'Reset'}</button>
+          </form>
+        </section>
+
+        <section style={cardStyle}>
+          <h3 style={{ marginTop: 0 }}>Create User Token</h3>
+          <p style={{ fontSize: '0.88rem', color: '#475569', marginTop: 0 }}>
+            Generates a unique 6-digit ID token for a user to register at <strong>/user</strong>.
+          </p>
+          <button type="button" disabled={busy} onClick={handleCreateToken} style={primaryBtnStyle}>
+            {busy ? 'Generating...' : '+ Create User Token'}
+          </button>
+        </section>
+      </div>
+
+      <h3>All Users &amp; Tokens ({users.length})</h3>
+      <div style={{ overflowX: 'auto', border: '1px solid #d1d5db', borderRadius: 10 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
+          <thead>
+            <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
+              <th style={thStyle}>Token (ID)</th>
+              <th style={thStyle}>Username</th>
+              <th style={thStyle}>Registration</th>
+              <th style={thStyle}>Status</th>
+              <th style={thStyle}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.map((u) => (
+              <tr key={u.token} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                <td style={{ ...tdStyle, fontFamily: 'monospace', fontWeight: 700, fontSize: '1.05rem' }}>{u.token}</td>
+                <td style={tdStyle}>{u.username || <span style={{ color: '#9ca3af' }}>— Unused Token —</span>}</td>
+                <td style={tdStyle}>
+                  <span style={{ ...chipStyle, background: u.isRegistered ? '#dbeafe' : '#fef3c7', color: u.isRegistered ? '#1e40af' : '#92400e' }}>
+                    {u.isRegistered ? 'Registered' : 'Pending'}
+                  </span>
+                </td>
+                <td style={tdStyle}>
+                  <span style={{ ...chipStyle, background: u.isActive ? '#dcfce7' : '#fee2e2', color: u.isActive ? '#166534' : '#991b1b' }}>
+                    {u.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </td>
+                <td style={{ ...tdStyle, display: 'flex', gap: 6 }}>
+                  <button type="button" disabled={busy} onClick={() => toggleUserStatus(u)} style={secondaryBtnStyle}>
+                    {u.isActive ? 'Mark Inactive' : 'Mark Active'}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => deleteUser(u.token)} style={dangerBtnStyle}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function UserRegisterPage({ onSuccess, onNavigate }) {
+  const [token, setToken] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(API_URL + '/api/users/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, username, password }),
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      const userObj = await res.json();
+      onSuccess(userObj);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>Create User Account</h2>
+        <p style={{ fontSize: '0.88rem', color: '#475569' }}>
+          Enter the 6-digit token provided by Admin along with your desired username and password.
+        </p>
+        {error && (
+          <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: '#fee2e2', color: '#991b1b', fontSize: '0.9rem' }}>
+            {error}
+          </div>
+        )}
+        <form onSubmit={handleRegister} style={{ display: 'grid', gap: 12 }}>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>6-Digit Token (ID)</label>
+            <input maxLength={6} value={token} onChange={(e) => setToken(e.target.value.replace(/\D/g, ''))} placeholder="e.g., 482910" style={inputStyle} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
+            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Choose username..." style={inputStyle} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Choose password..." style={inputStyle} />
+          </div>
+          <button type="submit" disabled={busy} style={primaryBtnStyle}>
+            {busy ? 'Creating Account...' : 'Create Account & Enter'}
+          </button>
+        </form>
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.88rem' }}>
+          Already registered?{' '}
+          <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
+            Sign in here
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function UserLoginPage({ onSuccess, onNavigate }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(API_URL + '/api/users/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      const userObj = await res.json();
+      onSuccess(userObj);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>Squad &amp; Role Manager — Login</h2>
+        {error && (
+          <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: '#fee2e2', color: '#991b1b', fontSize: '0.9rem' }}>
+            {error}
+          </div>
+        )}
+        <form onSubmit={handleLogin} style={{ display: 'grid', gap: 12 }}>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
+            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Enter username..." style={inputStyle} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password..." style={inputStyle} />
+          </div>
+          <button type="submit" disabled={busy} style={primaryBtnStyle}>
+            {busy ? 'Signing in...' : 'Login'}
+          </button>
+        </form>
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.88rem' }}>
+          Have a 6-digit token?{' '}
+          <button type="button" onClick={() => onNavigate('/user')} style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
+            Create User Account
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 
 function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm }) {
   const [playerName, setPlayerName] = useState('');
