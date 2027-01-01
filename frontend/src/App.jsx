@@ -443,6 +443,7 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     </div>
   );
 }
+
 function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRefresh }) {
   const [selectedTab, setSelectedTab] = useState('all');
   const [sortBy, setSortBy] = useState('overall');
@@ -457,27 +458,41 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     return <p style={{ color: '#6b7280' }}>No roles created yet. Create a role in Tab 1 first.</p>;
   }
 
-  const getAttributeTotalScore = (player, attr) => {
-    const selSum = (player.teamAssignments || []).reduce((sum, ta) => {
+  const getAttributeFormScore = (player, attr) => {
+    return (player.teamAssignments || []).reduce((sum, ta) => {
       const match = (ta.selectionRatings || []).find((sr) => sr.roleAttributeId === attr.attributeId);
       return sum + (match ? match.score : 0);
     }, 0);
-    return attr.score + selSum;
+  };
+
+  const getPlayerRoleForm = (player, role) => {
+    const pr = player.roles.find((r) => r.roleId === role.id);
+    if (!pr) return 0;
+
+    let formSum = pr.attributes.reduce((sum, a) => sum + getAttributeFormScore(player, a), 0);
+    for (const lnk of role.linkedRoles || []) {
+      const linkedPr = player.roles.find((r) => r.roleId === lnk.roleId);
+      if (linkedPr) {
+        formSum += linkedPr.attributes.reduce((sum, a) => sum + getAttributeFormScore(player, a), 0);
+      }
+    }
+    const perfSum = (player.teamAssignments || []).reduce((sum, ta) => sum + (ta.performance || 0), 0);
+    return formSum + perfSum;
   };
 
   const getPlayerRoleTotal = (player, role) => {
     const pr = player.roles.find((r) => r.roleId === role.id);
     if (!pr) return null;
 
-    const baseSum = pr.attributes.reduce((sum, a) => sum + getAttributeTotalScore(player, a), 0);
+    const baseSum = pr.attributes.reduce((sum, a) => sum + a.score, 0);
     let linkedBonus = 0;
     for (const lnk of role.linkedRoles || []) {
       const linkedPr = player.roles.find((r) => r.roleId === lnk.roleId);
       if (linkedPr) {
-        linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + getAttributeTotalScore(player, a), 0);
+        linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
       }
     }
-    return baseSum + linkedBonus;
+    return baseSum + linkedBonus + getPlayerRoleForm(player, role);
   };
 
   const assignToTeam = async (teamId, playerId, replaceTeamPlayerId = null) => {
@@ -514,7 +529,6 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     setHoveredSelectionId(null);
     await onRefresh();
   };
-
   if (selectedTab === 'all') {
     const allRows = players.map((p) => {
       const roleTotals = {};
@@ -604,19 +618,25 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     .map((p) => {
       const pr = p.roles.find((r) => r.roleId === activeRole.id);
       if (!pr) return null;
-      const enrichedAttrs = pr.attributes.map((a) => ({
-        ...a,
-        score: getAttributeTotalScore(p, a),
-      }));
-      const baseSum = enrichedAttrs.reduce((sum, a) => sum + a.score, 0);
+
+      const baseSum = pr.attributes.reduce((sum, a) => sum + a.score, 0);
       let bonus = 0;
       for (const lnk of linkedRoles) {
         const linkedPr = p.roles.find((r) => r.roleId === lnk.roleId);
         if (linkedPr) {
-          bonus += linkedPr.attributes.reduce((sum, a) => sum + getAttributeTotalScore(p, a), 0);
+          bonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
         }
       }
-      return { playerId: p.id, playerName: p.name, attributes: enrichedAttrs, bonus, total: baseSum + bonus };
+      const form = getPlayerRoleForm(p, activeRole);
+
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        attributes: pr.attributes,
+        bonus,
+        form,
+        total: baseSum + bonus + form,
+      };
     })
     .filter(Boolean);
 
@@ -625,6 +645,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     if (sortBy === 'name') cmp = a.playerName.localeCompare(b.playerName);
     else if (sortBy === 'total') cmp = a.total - b.total;
     else if (sortBy === 'bonus') cmp = a.bonus - b.bonus;
+    else if (sortBy === 'form') cmp = a.form - b.form;
     else {
       const aVal = a.attributes.find((x) => x.attributeId === Number(sortBy))?.score ?? 0;
       const bVal = b.attributes.find((x) => x.attributeId === Number(sortBy))?.score ?? 0;
@@ -655,6 +676,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
             <option value="total">Point</option>
             <option value="name">Player Name</option>
             <option value="bonus">Bonus</option>
+            <option value="form">Form</option>
             {activeRole.attributes.map((attr) => <option key={attr.id} value={String(attr.id)}>{attr.name}</option>)}
           </select>
           <button type="button" onClick={() => setSortDir(sortDir === 'desc' ? 'asc' : 'desc')} style={secondaryBtnStyle}>
@@ -662,6 +684,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
           </button>
         </div>
       </div>
+
       <div style={{ overflow: 'visible', border: '1px solid #d1d5db', borderRadius: 10 }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
           <thead>
@@ -669,6 +692,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
               <th style={thStyle}>Player Name</th>
               {activeRole.attributes.map((attr) => <th key={attr.id} style={thStyle}>{attr.name}</th>)}
               <th style={{ ...thStyle, color: '#166534' }}>Bonus</th>
+              <th style={{ ...thStyle, color: '#9a3412' }}>Form</th>
               <th style={thStyle}>Point</th>
             </tr>
           </thead>
@@ -716,6 +740,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
                     return <td key={attr.id} style={tdStyle}>{match ? match.score : '-'}</td>;
                   })}
                   <td style={{ ...tdStyle, color: '#166534', fontWeight: 600 }}>+{row.bonus}</td>
+                  <td style={{ ...tdStyle, color: '#9a3412', fontWeight: 600 }}>+{row.form}</td>
                   <td style={{ ...tdStyle, fontWeight: 700 }}>{row.total}</td>
                 </tr>
               );
@@ -754,6 +779,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     </div>
   );
 }
+
 function SelectionsScreen({ selections, roles, players, onRefresh }) {
   const [selectionName, setSelectionName] = useState('');
   const [teamNameBySelection, setTeamNameBySelection] = useState({});
