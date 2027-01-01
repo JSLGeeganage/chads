@@ -34,31 +34,24 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  if (route === '/admin') {
-    return <AdminPortal onNavigate={navigate} />;
-  }
+  if (route === '/admin') return <AdminPortal onNavigate={navigate} />;
+  if (route === '/user') return <UserRegisterPage onSuccess={handleUserAuthenticated} onNavigate={navigate} />;
+  if (!currentUser) return <UserLoginPage onSuccess={handleUserAuthenticated} onNavigate={navigate} />;
 
-  if (route === '/user') {
-    return <UserRegisterPage onSuccess={handleUserAuthenticated} onNavigate={navigate} />;
-  }
-
-  if (!currentUser) {
-    return <UserLoginPage onSuccess={handleUserAuthenticated} onNavigate={navigate} />;
-  }
-
-  return <MainSquadApp currentUser={currentUser} onLogout={handleUserLogout} onNavigate={navigate} />;
+  return <MainSquadApp currentUser={currentUser} onLogout={handleUserLogout} />;
 }
 
-function MainSquadApp({ currentUser, onLogout, onNavigate }){
-  const [activeTab, setActiveTab] = useState('roles');
+function MainSquadApp({ currentUser, onLogout }) {
+  const isAdminUser = !!currentUser?.isAdmin;
+  const [activeTab, setActiveTab] = useState(isAdminUser ? 'roles' : 'by-role');
   const [focusedPlayerId, setFocusedPlayerId] = useState(null);
   const [roles, setRoles] = useState([]);
   const [players, setPlayers] = useState([]);
   const [selections, setSelections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeAction, setActiveAction] = useState(null);
-  const [popupModal, setPopupModal] = useState(null); // { title, message, type: 'error' | 'success' }
-  const [confirmModal, setConfirmModal] = useState(null); // { title, message, onConfirm }
+  const [popupModal, setPopupModal] = useState(null);
+  const [confirmModal, setConfirmModal] = useState(null);
 
   const isBusy = activeAction !== null;
 
@@ -99,14 +92,9 @@ function MainSquadApp({ currentUser, onLogout, onNavigate }){
     loadAll();
   }, []);
 
-  const openPlayerOnly = (playerId) => {
-    setFocusedPlayerId(playerId);
-    setActiveTab('players');
-  };
-
   return (
     <div style={{ maxWidth: 960, margin: '2rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
-    <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 24 }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 24 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Squad &amp; Role Manager</h1>
           <div style={{ fontSize: '0.82rem', color: '#475569', marginTop: 2 }}>
@@ -117,12 +105,16 @@ function MainSquadApp({ currentUser, onLogout, onNavigate }){
           </div>
         </div>
         <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button disabled={isBusy} onClick={() => setActiveTab('roles')} style={tabBtnStyle(activeTab === 'roles')}>
-            1. Roles &amp; Attributes
-          </button>
-          <button disabled={isBusy} onClick={() => { setFocusedPlayerId(null); setActiveTab('players'); }} style={tabBtnStyle(activeTab === 'players')}>
-            2. Players &amp; Ratings
-          </button>
+          {isAdminUser && (
+            <>
+              <button disabled={isBusy} onClick={() => setActiveTab('roles')} style={tabBtnStyle(activeTab === 'roles')}>
+                1. Roles &amp; Attributes
+              </button>
+              <button disabled={isBusy} onClick={() => { setFocusedPlayerId(null); setActiveTab('players'); }} style={tabBtnStyle(activeTab === 'players')}>
+                2. Players &amp; Ratings
+              </button>
+            </>
+          )}
           <button disabled={isBusy} onClick={() => setActiveTab('by-role')} style={tabBtnStyle(activeTab === 'by-role')}>
             3. Players by Role
           </button>
@@ -132,16 +124,62 @@ function MainSquadApp({ currentUser, onLogout, onNavigate }){
         </nav>
       </header>
 
-      {loading ? (
-        <p>Connecting to .NET 10 backend...</p>
-      ) : activeTab === 'roles' ? (
-        <RolesScreen roles={roles} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} showConfirm={showConfirm} />
-      ) : activeTab === 'players' ? (
-        <PlayersScreen players={players} roles={roles} focusedPlayerId={focusedPlayerId} onClearFocus={() => setFocusedPlayerId(null)} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} showConfirm={showConfirm} />
-      ) : activeTab === 'by-role' ? (
-        <PlayersByRoleScreen roles={roles} players={players} selections={selections} onSelectPlayer={openPlayerOnly} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} />
-      ) : (
-        <SelectionsScreen selections={selections} roles={roles} players={players} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} showConfirm={showConfirm} />
+      {loading && <p>Connecting to .NET 10 backend...</p>}
+
+      {!loading && activeTab === 'roles' && isAdminUser && (
+        <RolesScreen
+          roles={roles}
+          onRefresh={loadAll}
+          isBusy={isBusy}
+          activeAction={activeAction}
+          runAction={runAction}
+          showPopup={showPopup}
+          showConfirm={showConfirm}
+        />
+      )}
+
+      {!loading && activeTab === 'players' && isAdminUser && (
+        <PlayersScreen
+          players={players}
+          roles={roles}
+          focusedPlayerId={focusedPlayerId}
+          onClearFocus={() => setFocusedPlayerId(null)}
+          onRefresh={loadAll}
+          isBusy={isBusy}
+          activeAction={activeAction}
+          runAction={runAction}
+          showPopup={showPopup}
+          showConfirm={showConfirm}
+        />
+      )}
+
+      {!loading && activeTab === 'by-role' && (
+        <PlayersByRoleScreen
+          roles={roles}
+          players={players}
+          selections={selections}
+          onRefresh={loadAll}
+          isBusy={isBusy}
+          activeAction={activeAction}
+          runAction={runAction}
+          showPopup={showPopup}
+          currentUser={currentUser}
+        />
+      )}
+
+      {!loading && activeTab === 'selections' && (
+        <SelectionsScreen
+          selections={selections}
+          roles={roles}
+          players={players}
+          onRefresh={loadAll}
+          isBusy={isBusy}
+          activeAction={activeAction}
+          runAction={runAction}
+          showPopup={showPopup}
+          showConfirm={showConfirm}
+          currentUser={currentUser}
+        />
       )}
 
       {isBusy && (
@@ -156,16 +194,10 @@ function MainSquadApp({ currentUser, onLogout, onNavigate }){
       {popupModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}>
           <div style={{ background: '#fff', borderRadius: 12, maxWidth: 420, width: '100%', padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.25)', borderTop: `5px solid ${popupModal.type === 'success' ? '#16a34a' : '#dc2626'}` }}>
-            <h3 style={{ marginTop: 0, color: popupModal.type === 'success' ? '#166534' : '#991b1b' }}>
-              {popupModal.title}
-            </h3>
-            <p style={{ fontSize: '0.95rem', color: '#334155', lineHeight: 1.5, marginBottom: 18 }}>
-              {popupModal.message}
-            </p>
+            <h3 style={{ marginTop: 0, color: popupModal.type === 'success' ? '#166534' : '#991b1b' }}>{popupModal.title}</h3>
+            <p style={{ fontSize: '0.95rem', color: '#334155', lineHeight: 1.5, marginBottom: 18 }}>{popupModal.message}</p>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" autoFocus onClick={() => setPopupModal(null)} style={primaryBtnStyle}>
-                OK
-              </button>
+              <button type="button" autoFocus onClick={() => setPopupModal(null)} style={primaryBtnStyle}>OK</button>
             </div>
           </div>
         </div>
@@ -175,23 +207,10 @@ function MainSquadApp({ currentUser, onLogout, onNavigate }){
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}>
           <div style={{ background: '#fff', borderRadius: 12, maxWidth: 420, width: '100%', padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.25)', borderTop: '5px solid #dc2626' }}>
             <h3 style={{ marginTop: 0, color: '#991b1b' }}>{confirmModal.title}</h3>
-            <p style={{ fontSize: '0.95rem', color: '#334155', lineHeight: 1.5, marginBottom: 18 }}>
-              {confirmModal.message}
-            </p>
+            <p style={{ fontSize: '0.95rem', color: '#334155', lineHeight: 1.5, marginBottom: 18 }}>{confirmModal.message}</p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" onClick={() => setConfirmModal(null)} style={secondaryBtnStyle}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                autoFocus
-                onClick={() => {
-                  const action = confirmModal.onConfirm;
-                  setConfirmModal(null);
-                  action();
-                }}
-                style={{ ...primaryBtnStyle, background: '#dc2626' }}
-              >
+              <button type="button" onClick={() => setConfirmModal(null)} style={secondaryBtnStyle}>Cancel</button>
+              <button type="button" autoFocus onClick={() => { const action = confirmModal.onConfirm; setConfirmModal(null); action(); }} style={{ ...primaryBtnStyle, background: '#dc2626' }}>
                 Confirm
               </button>
             </div>
@@ -298,7 +317,7 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
     await onRefresh();
   });
 
-    const deleteRole = (roleId) => {
+  const deleteRole = (roleId) => {
     showConfirm('Delete this role?', () => {
       runAction(`del-role-${roleId}`, async () => {
         await fetch(API_URL + '/api/roles/' + roleId, { method: 'DELETE' });
@@ -306,7 +325,6 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
       });
     }, 'Delete Role');
   };
-
   return (
     <div>
       <section style={cardStyle}>
@@ -363,11 +381,10 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
               ))}
             </div>
           )}
-          <button type="submit" disabled={isBusy} style={primaryBtnStyle}>
-            {activeAction === 'create-role' ? 'Saving...' : 'Save Role'}
-          </button>
+          <button type="submit" disabled={isBusy} style={primaryBtnStyle}>{activeAction === 'create-role' ? 'Saving...' : 'Save Role'}</button>
         </form>
       </section>
+
       <h3>Existing Roles ({roles.length})</h3>
       <div style={{ display: 'grid', gap: 12 }}>
         {roles.map((role) => {
@@ -389,12 +406,8 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <input type="number" value={orderDraftByRole[role.id] ?? role.displayOrder ?? 0} onChange={(e) => setOrderDraftByRole({ ...orderDraftByRole, [role.id]: e.target.value })} style={{ width: 64, padding: '4px 6px', borderRadius: 6, border: '1px solid #9ca3af', textAlign: 'center' }} />
-                  <button type="button" disabled={isBusy} onClick={() => updateRoleOrder(role)} style={secondaryBtnStyle}>
-                    {activeAction === `order-${role.id}` ? 'Saving...' : 'Set Order'}
-                  </button>
-                  <button disabled={isBusy} onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>
-                    {activeAction === `del-role-${role.id}` ? 'Deleting...' : 'Delete Role'}
-                  </button>
+                  <button type="button" disabled={isBusy} onClick={() => updateRoleOrder(role)} style={secondaryBtnStyle}>{activeAction === `order-${role.id}` ? 'Saving...' : 'Set Order'}</button>
+                  <button disabled={isBusy} onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>{activeAction === `del-role-${role.id}` ? 'Deleting...' : 'Delete Role'}</button>
                 </div>
               </div>
 
@@ -404,9 +417,7 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
 
               <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                 <input value={extraAttrByRole[role.id] || ''} onChange={(e) => setExtraAttrByRole({ ...extraAttrByRole, [role.id]: e.target.value })} placeholder="Add another attribute..." style={inputStyle} />
-                <button disabled={isBusy} onClick={() => addAttributeToExistingRole(role.id)} style={secondaryBtnStyle}>
-                  {activeAction === `add-attr-${role.id}` ? 'Adding...' : 'Add'}
-                </button>
+                <button disabled={isBusy} onClick={() => addAttributeToExistingRole(role.id)} style={secondaryBtnStyle}>{activeAction === `add-attr-${role.id}` ? 'Adding...' : 'Add'}</button>
               </div>
 
               <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #e5e7eb' }}>
@@ -425,9 +436,7 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
                     <option value="">-- Select role to link --</option>
                     {linkableRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
-                  <button type="button" disabled={isBusy || !selectedLinkByRole[role.id]} onClick={() => addRoleLink(role.id)} style={secondaryBtnStyle}>
-                    {activeAction === `link-role-${role.id}` ? 'Linking...' : '+ Link Role'}
-                  </button>
+                  <button type="button" disabled={isBusy || !selectedLinkByRole[role.id]} onClick={() => addRoleLink(role.id)} style={secondaryBtnStyle}>{activeAction === `link-role-${role.id}` ? 'Linking...' : '+ Link Role'}</button>
                 </div>
               </div>
             </div>
@@ -437,341 +446,6 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
     </div>
   );
 }
-
-function AdminPortal({ onNavigate }) {
-  const [isAdminAuth, setIsAdminAuth] = useState(false);
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [users, setUsers] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState(null); // { text, isError }
-
-  const loadUsers = async () => {
-    const res = await fetch(API_URL + '/api/admin/users');
-    if (res.ok) setUsers(await res.json());
-  };
-
-  const handleAdminLogin = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const res = await fetch(API_URL + '/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-      if (!res.ok) {
-        setMsg({ text: 'Invalid admin username or password.', isError: true });
-        return;
-      }
-      setIsAdminAuth(true);
-      setPassword('');
-      await loadUsers();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResetPassword = async (e) => {
-    e.preventDefault();
-    if (!newPassword.trim()) return;
-    setBusy(true);
-    setMsg(null);
-    try {
-      const res = await fetch(API_URL + '/api/admin/password', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ newPassword }),
-      });
-      if (!res.ok) {
-        setMsg({ text: await res.text(), isError: true });
-        return;
-      }
-      setNewPassword('');
-      setMsg({ text: 'Admin password updated successfully.', isError: false });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCreateToken = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const res = await fetch(API_URL + '/api/admin/tokens', { method: 'POST' });
-      if (!res.ok) {
-        setMsg({ text: 'Failed to generate unique token.', isError: true });
-        return;
-      }
-      const created = await res.json();
-      setMsg({ text: `New 6-digit token created: ${created.token}`, isError: false });
-      await loadUsers();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggleUserStatus = async (u) => {
-    setBusy(true);
-    try {
-      await fetch(API_URL + '/api/admin/users/' + u.token + '/status', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isActive: !u.isActive }),
-      });
-      await loadUsers();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const deleteUser = async (token) => {
-    setBusy(true);
-    try {
-      await fetch(API_URL + '/api/admin/users/' + token, { method: 'DELETE' });
-      await loadUsers();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!isAdminAuth) {
-    return (
-      <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
-        <div style={cardStyle}>
-          <h2 style={{ marginTop: 0 }}>Admin Login</h2>
-          {msg && (
-            <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: msg.isError ? '#fee2e2' : '#dcfce7', color: msg.isError ? '#991b1b' : '#166534', fontSize: '0.9rem' }}>
-              {msg.text}
-            </div>
-          )}
-          <form onSubmit={handleAdminLogin} style={{ display: 'grid', gap: 12 }}>
-            <div>
-              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
-              <input value={username} onChange={(e) => setUsername(e.target.value)} style={inputStyle} />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Default: admin" style={inputStyle} />
-            </div>
-            <button type="submit" disabled={busy} style={primaryBtnStyle}>{busy ? 'Signing in...' : 'Login as Admin'}</button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ maxWidth: 900, margin: '2rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 20 }}>
-        <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Admin Console</h1>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" onClick={() => onNavigate('/')} style={secondaryBtnStyle}>Go to Main Page</button>
-          <button type="button" onClick={() => setIsAdminAuth(false)} style={dangerBtnStyle}>Admin Logout</button>
-        </div>
-      </header>
-
-      {msg && (
-        <div style={{ padding: '10px 14px', borderRadius: 8, marginBottom: 16, background: msg.isError ? '#fee2e2' : '#dcfce7', color: msg.isError ? '#991b1b' : '#166534', fontWeight: 600 }}>
-          {msg.text}
-        </div>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 20 }}>
-        <section style={cardStyle}>
-          <h3 style={{ marginTop: 0 }}>Reset Admin Password</h3>
-          <form onSubmit={handleResetPassword} style={{ display: 'flex', gap: 8 }}>
-            <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New admin password..." style={inputStyle} />
-            <button type="submit" disabled={busy || !newPassword.trim()} style={primaryBtnStyle}>{busy ? 'Saving...' : 'Reset'}</button>
-          </form>
-        </section>
-
-        <section style={cardStyle}>
-          <h3 style={{ marginTop: 0 }}>Create User Token</h3>
-          <p style={{ fontSize: '0.88rem', color: '#475569', marginTop: 0 }}>
-            Generates a unique 6-digit ID token for a user to register at <strong>/user</strong>.
-          </p>
-          <button type="button" disabled={busy} onClick={handleCreateToken} style={primaryBtnStyle}>
-            {busy ? 'Generating...' : '+ Create User Token'}
-          </button>
-        </section>
-      </div>
-
-      <h3>All Users &amp; Tokens ({users.length})</h3>
-      <div style={{ overflowX: 'auto', border: '1px solid #d1d5db', borderRadius: 10 }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
-          <thead>
-            <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
-              <th style={thStyle}>Token (ID)</th>
-              <th style={thStyle}>Username</th>
-              <th style={thStyle}>Registration</th>
-              <th style={thStyle}>Status</th>
-              <th style={thStyle}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((u) => (
-              <tr key={u.token} style={{ borderBottom: '1px solid #e5e7eb' }}>
-                <td style={{ ...tdStyle, fontFamily: 'monospace', fontWeight: 700, fontSize: '1.05rem' }}>{u.token}</td>
-                <td style={tdStyle}>{u.username || <span style={{ color: '#9ca3af' }}>— Unused Token —</span>}</td>
-                <td style={tdStyle}>
-                  <span style={{ ...chipStyle, background: u.isRegistered ? '#dbeafe' : '#fef3c7', color: u.isRegistered ? '#1e40af' : '#92400e' }}>
-                    {u.isRegistered ? 'Registered' : 'Pending'}
-                  </span>
-                </td>
-                <td style={tdStyle}>
-                  <span style={{ ...chipStyle, background: u.isActive ? '#dcfce7' : '#fee2e2', color: u.isActive ? '#166534' : '#991b1b' }}>
-                    {u.isActive ? 'Active' : 'Inactive'}
-                  </span>
-                </td>
-                <td style={{ ...tdStyle, display: 'flex', gap: 6 }}>
-                  <button type="button" disabled={busy} onClick={() => toggleUserStatus(u)} style={secondaryBtnStyle}>
-                    {u.isActive ? 'Mark Inactive' : 'Mark Active'}
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => deleteUser(u.token)} style={dangerBtnStyle}>
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-function UserRegisterPage({ onSuccess, onNavigate }) {
-  const [token, setToken] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const handleRegister = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const res = await fetch(API_URL + '/api/users/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, username, password }),
-      });
-      if (!res.ok) {
-        setError(await res.text());
-        return;
-      }
-      const userObj = await res.json();
-      onSuccess(userObj);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
-      <div style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>Create User Account</h2>
-        <p style={{ fontSize: '0.88rem', color: '#475569' }}>
-          Enter the 6-digit token provided by Admin along with your desired username and password.
-        </p>
-        {error && (
-          <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: '#fee2e2', color: '#991b1b', fontSize: '0.9rem' }}>
-            {error}
-          </div>
-        )}
-        <form onSubmit={handleRegister} style={{ display: 'grid', gap: 12 }}>
-          <div>
-            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>6-Digit Token (ID)</label>
-            <input maxLength={6} value={token} onChange={(e) => setToken(e.target.value.replace(/\D/g, ''))} placeholder="e.g., 482910" style={inputStyle} />
-          </div>
-          <div>
-            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Choose username..." style={inputStyle} />
-          </div>
-          <div>
-            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Choose password..." style={inputStyle} />
-          </div>
-          <button type="submit" disabled={busy} style={primaryBtnStyle}>
-            {busy ? 'Creating Account...' : 'Create Account & Enter'}
-          </button>
-        </form>
-        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.88rem' }}>
-          Already registered?{' '}
-          <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
-            Sign in here
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function UserLoginPage({ onSuccess, onNavigate }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const res = await fetch(API_URL + '/api/users/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-      if (!res.ok) {
-        setError(await res.text());
-        return;
-      }
-      const userObj = await res.json();
-      onSuccess(userObj);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
-      <div style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>Squad &amp; Role Manager — Login</h2>
-        {error && (
-          <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: '#fee2e2', color: '#991b1b', fontSize: '0.9rem' }}>
-            {error}
-          </div>
-        )}
-        <form onSubmit={handleLogin} style={{ display: 'grid', gap: 12 }}>
-          <div>
-            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Enter username..." style={inputStyle} />
-          </div>
-          <div>
-            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password..." style={inputStyle} />
-          </div>
-          <button type="submit" disabled={busy} style={primaryBtnStyle}>
-            {busy ? 'Signing in...' : 'Login'}
-          </button>
-        </form>
-        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.88rem' }}>
-          Have a 6-digit token?{' '}
-          <button type="button" onClick={() => onNavigate('/user')} style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
-            Create User Account
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-
 function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm }) {
   const [playerName, setPlayerName] = useState('');
   const [selectedRoleByPlayer, setSelectedRoleByPlayer] = useState({});
@@ -780,7 +454,6 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
   const [expandedPlayers, setExpandedPlayers] = useState({});
 
   const visiblePlayers = focusedPlayerId ? players.filter((p) => p.id === focusedPlayerId) : players;
-
   const isPlayerExpanded = (playerId) => focusedPlayerId === playerId || !!expandedPlayers[playerId];
   const togglePlayerFold = (playerId) => setExpandedPlayers((prev) => ({ ...prev, [playerId]: !prev[playerId] }));
 
@@ -823,16 +496,14 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
   };
 
   const saveRatings = (pr) => runAction(`save-ratings-${pr.playerRoleId}`, async () => {
-    const payload = pr.attributes.map((attr) => ({
-      attributeId: attr.attributeId,
-      score: getScoreValue(pr, attr),
-    }));
+    const payload = pr.attributes.map((attr) => ({ attributeId: attr.attributeId, score: getScoreValue(pr, attr) }));
     await fetch(API_URL + '/api/player-roles/' + pr.playerRoleId + '/ratings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     await onRefresh();
+    showPopup('Ratings saved and snapshot recorded!', 'Ratings Saved', 'success');
   });
 
   const removePlayerRole = (id) => runAction(`rem-pr-${id}`, async () => {
@@ -840,7 +511,7 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     await onRefresh();
   });
 
-   const deletePlayer = (id) => {
+  const deletePlayer = (id) => {
     showConfirm('Delete this player?', () => {
       runAction(`del-player-${id}`, async () => {
         await fetch(API_URL + '/api/players/' + id, { method: 'DELETE' });
@@ -849,7 +520,6 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
       });
     }, 'Delete Player');
   };
-
   return (
     <div>
       {focusedPlayerId ? (
@@ -968,20 +638,58 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     </div>
   );
 }
-
-function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRefresh, isBusy, activeAction, runAction, showPopup }) {
+function PlayersByRoleScreen({ roles, players, selections, onRefresh, isBusy, activeAction, runAction, showPopup, currentUser }) {
   const [selectedTab, setSelectedTab] = useState('all');
   const [sortBy, setSortBy] = useState('overall');
   const [sortDir, setSortDir] = useState('desc');
   const [openMenuPlayerId, setOpenMenuPlayerId] = useState(null);
   const [hoveredSelectionId, setHoveredSelectionId] = useState(null);
   const [conflictModal, setConflictModal] = useState(null);
+  const [editPlayerModal, setEditPlayerModal] = useState(null);
 
   const activeSelections = selections.filter((s) => s.isActive);
 
   if (roles.length === 0) {
     return <p style={{ color: '#6b7280' }}>No roles created yet. Create a role in Tab 1 first.</p>;
   }
+
+  const openUserPlayerEditPopup = (playerId) => {
+    if (isBusy) return;
+    const player = players.find((p) => p.id === playerId);
+    if (!player) return;
+
+    const scoresByPR = {};
+    for (const pr of player.roles) {
+      scoresByPR[pr.playerRoleId] = {};
+      for (const attr of pr.attributes) {
+        const myScore = attr.userScores?.[currentUser.token];
+        scoresByPR[pr.playerRoleId][attr.attributeId] = myScore !== undefined ? myScore : 0;
+      }
+    }
+    setEditPlayerModal({ player, scoresByPR });
+  };
+
+  const saveUserPlayerRatings = (e) => {
+    e.preventDefault();
+    if (!editPlayerModal) return;
+    runAction('save-user-player-ratings', async () => {
+      for (const pr of editPlayerModal.player.roles) {
+        const attrMap = editPlayerModal.scoresByPR[pr.playerRoleId] || {};
+        const payload = pr.attributes.map((attr) => ({
+          attributeId: attr.attributeId,
+          score: Number(attrMap[attr.attributeId]) || 0,
+        }));
+        await fetch(`${API_URL}/api/users/${currentUser.token}/player-roles/${pr.playerRoleId}/ratings`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
+      setEditPlayerModal(null);
+      await onRefresh();
+      showPopup('Your attribute ratings have been saved and averages updated!', 'Ratings Saved', 'success');
+    });
+  };
 
   const handleHeaderSort = (colKey, defaultDir = 'desc') => {
     if (sortBy === colKey) {
@@ -992,10 +700,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     }
   };
 
-  const sortIndicator = (colKey) => {
-    if (sortBy !== colKey) return ' ↕';
-    return sortDir === 'desc' ? ' ▼' : ' ▲';
-  };
+  const sortIndicator = (colKey) => (sortBy !== colKey ? ' ↕' : sortDir === 'desc' ? ' ▼' : ' ▲');
 
   const getAttributeFormScore = (player, attr) => {
     return (player.teamAssignments || []).reduce((sum, ta) => {
@@ -1031,7 +736,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
         linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + a.score, 0);
       }
     }
-    return baseSum + linkedBonus + getPlayerRoleForm(player, role);
+    return Math.round((baseSum + linkedBonus + getPlayerRoleForm(player, role)) * 100) / 100;
   };
 
   const assignToTeam = (teamId, playerId, replaceTeamPlayerId = null) => {
@@ -1039,7 +744,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     runAction(key, async () => {
       const res = await fetch(API_URL + '/api/teams/' + teamId + '/players', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-User-Name': currentUser.username },
         body: JSON.stringify({
           playerId,
           roleId: selectedTab === 'all' ? null : Number(selectedTab),
@@ -1071,6 +776,60 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
       await onRefresh();
     });
   };
+  const renderUserRatingsModal = () =>
+    editPlayerModal && (
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: 16 }}>
+        <div style={{ background: '#fff', borderRadius: 12, maxWidth: 520, width: '100%', maxHeight: '85vh', overflowY: 'auto', padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.25)' }}>
+          <h3 style={{ marginTop: 0 }}>{editPlayerModal.player.name} — Your Ratings ({currentUser.username})</h3>
+          <form onSubmit={saveUserPlayerRatings}>
+            {editPlayerModal.player.roles.length === 0 ? (
+              <p style={{ color: '#6b7280' }}>No roles assigned to this player.</p>
+            ) : (
+              <div style={{ display: 'grid', gap: 12, marginBottom: 16 }}>
+                {editPlayerModal.player.roles.map((pr) => (
+                  <div key={pr.playerRoleId} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 10 }}>
+                    <strong style={{ color: '#1d4ed8', display: 'block', marginBottom: 8 }}>{pr.roleName}</strong>
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      {pr.attributes.map((attr) => {
+                        const val = editPlayerModal.scoresByPR[pr.playerRoleId]?.[attr.attributeId] ?? 0;
+                        return (
+                          <div key={attr.attributeId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                            <span>{attr.attributeName} <small style={{ color: '#64748b' }}>(Avg: {attr.score})</small></span>
+                            <input
+                              type="number"
+                              min="0"
+                              max="10"
+                              value={val}
+                              onChange={(e) => {
+                                const clamped = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+                                setEditPlayerModal({
+                                  ...editPlayerModal,
+                                  scoresByPR: {
+                                    ...editPlayerModal.scoresByPR,
+                                    [pr.playerRoleId]: { ...editPlayerModal.scoresByPR[pr.playerRoleId], [attr.attributeId]: clamped },
+                                  },
+                                });
+                              }}
+                              style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #cbd5e1' }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" disabled={isBusy} onClick={() => setEditPlayerModal(null)} style={secondaryBtnStyle}>Cancel</button>
+              <button type="submit" disabled={isBusy} style={primaryBtnStyle}>
+                {activeAction === 'save-user-player-ratings' ? 'Saving...' : 'Save My Ratings'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
 
   if (selectedTab === 'all') {
     const allRows = players.map((p) => {
@@ -1081,7 +840,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
         roleTotals[r.id] = val;
         if (val !== null) overallTotal += val;
       }
-      return { playerId: p.id, playerName: p.name, roleTotals, overallTotal };
+      return { playerId: p.id, playerName: p.name, roleTotals, overallTotal: Math.round(overallTotal * 100) / 100 };
     });
 
     const sortedAllRows = [...allRows].sort((a, b) => {
@@ -1122,7 +881,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
               {sortedAllRows.map((row) => (
                 <tr key={row.playerId} style={{ borderBottom: '1px solid #e5e7eb' }}>
                   <td style={tdStyle}>
-                    <button type="button" onClick={() => onSelectPlayer(row.playerId)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+                    <button type="button" disabled={isBusy} onClick={() => openUserPlayerEditPopup(row.playerId)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
                       {row.playerName}
                     </button>
                   </td>
@@ -1135,6 +894,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
             </tbody>
           </table>
         </div>
+        {renderUserRatingsModal()}
       </div>
     );
   }
@@ -1155,8 +915,9 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
         }
       }
       const form = getPlayerRoleForm(p, activeRole);
+      const total = Math.round((baseSum + bonus + form) * 100) / 100;
 
-      return { playerId: p.id, playerName: p.name, attributes: pr.attributes, bonus, form, total: baseSum + bonus + form };
+      return { playerId: p.id, playerName: p.name, attributes: pr.attributes, bonus: Math.round(bonus * 100) / 100, form, total };
     })
     .filter(Boolean);
 
@@ -1209,7 +970,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
                     </button>
                     {isMenuOpen && (
                       <div style={{ position: 'absolute', left: 12, top: '100%', zIndex: 30, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, boxShadow: '0 8px 20px rgba(0,0,0,0.12)', minWidth: 220, padding: 6 }}>
-                        <button type="button" disabled={isBusy} onClick={() => { setOpenMenuPlayerId(null); onSelectPlayer(row.playerId); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: '#f8fafc', borderRadius: 4, cursor: 'pointer', fontWeight: 600, marginBottom: 4 }}>
+                        <button type="button" disabled={isBusy} onClick={() => { setOpenMenuPlayerId(null); openUserPlayerEditPopup(row.playerId); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: '#f8fafc', borderRadius: 4, cursor: 'pointer', fontWeight: 600, marginBottom: 4 }}>
                           Edit Player Ratings →
                         </button>
                         <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b', padding: '4px 8px', borderTop: '1px solid #e2e8f0' }}>Assign to Team:</div>
@@ -1281,11 +1042,11 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
           </div>
         </div>
       )}
+      {renderUserRatingsModal()}
     </div>
   );
 }
-
-function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm }) {
+function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm, currentUser }) {
   const [selectionName, setSelectionName] = useState('');
   const [teamNameBySelection, setTeamNameBySelection] = useState({});
   const [copyModalSel, setCopyModalSel] = useState(null);
@@ -1296,6 +1057,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
   const [expandedSelections, setExpandedSelections] = useState({});
   const [expandedTeams, setExpandedTeams] = useState({});
 
+  const authHeaders = { 'Content-Type': 'application/json', 'X-User-Name': currentUser.username };
   const toggleSelectionFold = (selId) => setExpandedSelections((prev) => ({ ...prev, [selId]: !prev[selId] }));
   const toggleTeamFold = (teamId) => setExpandedTeams((prev) => ({ ...prev, [teamId]: !prev[teamId] }));
 
@@ -1324,7 +1086,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
         linkedBonus += linkedPr.attributes.reduce((sum, a) => sum + getAttrWithSel(a), 0);
       }
     }
-    return baseSum + linkedBonus;
+    return Math.round((baseSum + linkedBonus) * 100) / 100;
   };
 
   const handleDropOnSlot = (teamId, targetPos) => {
@@ -1339,14 +1101,13 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
     runAction(`move-${teamPlayerId}`, async () => {
       const res = await fetch(API_URL + '/api/teams/' + teamId + '/move-player', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ teamPlayerId, targetPosition: targetPos }),
       });
       if (!res.ok) {
         showPopup((await res.text()) || 'Cannot move player to this position.', 'Position Not Allowed', 'error');
         return;
       }
-
       await onRefresh();
     });
   };
@@ -1374,7 +1135,6 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
         initialScores[attr.attributeId] = saved ? saved.score : 0;
       }
     }
-
     setRatingModal({ tp, player, visibleRoles, perf: tp.performance ?? 0, scores: initialScores });
   };
 
@@ -1388,7 +1148,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
       }));
       await fetch(API_URL + '/api/team-players/' + ratingModal.tp.teamPlayerId + '/selection-ratings', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ performance: Number(ratingModal.perf) || 0, ratings: ratingsPayload }),
       });
       setRatingModal(null);
@@ -1400,29 +1160,21 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
     e.preventDefault();
     if (!selectionName.trim()) return;
     runAction('create-sel', async () => {
-      await fetch(API_URL + '/api/selections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: selectionName }),
-      });
+      await fetch(API_URL + '/api/selections', { method: 'POST', headers: authHeaders, body: JSON.stringify({ name: selectionName }) });
       setSelectionName('');
       await onRefresh();
     });
   };
 
   const toggleActive = (sel) => runAction(`toggle-sel-${sel.id}`, async () => {
-    await fetch(API_URL + '/api/selections/' + sel.id + '/status', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isActive: !sel.isActive }),
-    });
+    await fetch(API_URL + '/api/selections/' + sel.id + '/status', { method: 'PUT', headers: authHeaders, body: JSON.stringify({ isActive: !sel.isActive }) });
     await onRefresh();
   });
 
-const deleteSelection = (selectionId) => {
+  const deleteSelection = (selectionId) => {
     showConfirm('Delete this selection and all its teams?', () => {
       runAction(`del-sel-${selectionId}`, async () => {
-        await fetch(API_URL + '/api/selections/' + selectionId, { method: 'DELETE' });
+        await fetch(API_URL + '/api/selections/' + selectionId, { method: 'DELETE', headers: authHeaders });
         await onRefresh();
       });
     }, 'Delete Selection');
@@ -1432,11 +1184,7 @@ const deleteSelection = (selectionId) => {
     e.preventDefault();
     if (!copyModalSel || !copyName.trim()) return;
     runAction('copy-sel', async () => {
-      await fetch(API_URL + '/api/selections/' + copyModalSel.id + '/copy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: copyName.trim() }),
-      });
+      await fetch(API_URL + '/api/selections/' + copyModalSel.id + '/copy', { method: 'POST', headers: authHeaders, body: JSON.stringify({ name: copyName.trim() }) });
       setCopyModalSel(null);
       setCopyName('');
       await onRefresh();
@@ -1447,27 +1195,23 @@ const deleteSelection = (selectionId) => {
     const name = (teamNameBySelection[selectionId] || '').trim();
     if (!name) return;
     runAction(`add-team-${selectionId}`, async () => {
-      await fetch(API_URL + '/api/selections/' + selectionId + '/teams', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      });
+      await fetch(API_URL + '/api/selections/' + selectionId + '/teams', { method: 'POST', headers: authHeaders, body: JSON.stringify({ name }) });
       setTeamNameBySelection({ ...teamNameBySelection, [selectionId]: '' });
       await onRefresh();
     });
   };
 
-const deleteTeam = (teamId) => {
+  const deleteTeam = (teamId) => {
     showConfirm('Delete this team?', () => {
       runAction(`del-team-${teamId}`, async () => {
-        await fetch(API_URL + '/api/teams/' + teamId, { method: 'DELETE' });
+        await fetch(API_URL + '/api/teams/' + teamId, { method: 'DELETE', headers: authHeaders });
         await onRefresh();
       });
     }, 'Delete Team');
   };
 
   const removePlayerFromTeam = (teamPlayerId) => runAction(`rem-tp-${teamPlayerId}`, async () => {
-    await fetch(API_URL + '/api/team-players/' + teamPlayerId, { method: 'DELETE' });
+    await fetch(API_URL + '/api/team-players/' + teamPlayerId, { method: 'DELETE', headers: authHeaders });
     await onRefresh();
   });
 
@@ -1569,14 +1313,10 @@ const deleteTeam = (teamId) => {
                                               {tp.playerName}
                                             </button>
                                             {tp.battingRoleName && (
-                                              <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e', fontSize: '0.75rem', padding: '2px 8px' }}>
-                                                {tp.battingRoleName}
-                                              </span>
+                                              <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e', fontSize: '0.75rem', padding: '2px 8px' }}>{tp.battingRoleName}</span>
                                             )}
                                             {showDistinctSelectedRole && tp.roleName && (
-                                              <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>
-                                                {tp.roleName}
-                                              </span>
+                                              <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>{tp.roleName}</span>
                                             )}
                                           </div>
                                           <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 3 }}>
@@ -1673,6 +1413,405 @@ const deleteTeam = (teamId) => {
   );
 }
 
+function AdminPortal({ onNavigate }) {
+  const [isAdminAuth, setIsAdminAuth] = useState(false);
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [users, setUsers] = useState([]);
+  const [logGroups, setLogGroups] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+
+  const loadAdminData = async () => {
+    try {
+      const [uRes, lRes] = await Promise.all([
+        fetch(API_URL + '/api/admin/users'),
+        fetch(API_URL + '/api/admin/logs'),
+      ]);
+      if (uRes.ok) {
+        const uData = await uRes.json();
+        setUsers(Array.isArray(uData) ? uData : []);
+      }
+      if (lRes.ok) {
+        const lData = await lRes.json();
+        setLogGroups(Array.isArray(lData) ? lData : []);
+      }
+    } catch {
+      // ignore network error
+    }
+  };
+
+  const handleAdminLogin = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(API_URL + '/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        setMsg({ text: 'Invalid admin username or password.', isError: true });
+        return;
+      }
+      setIsAdminAuth(true);
+      setPassword('');
+      await loadAdminData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (!newPassword.trim()) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(API_URL + '/api/admin/password', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword }),
+      });
+      if (!res.ok) {
+        setMsg({ text: await res.text(), isError: true });
+        return;
+      }
+      setNewPassword('');
+      setMsg({ text: 'Admin password updated successfully.', isError: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateToken = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(API_URL + '/api/admin/tokens', { method: 'POST' });
+      if (!res.ok) {
+        setMsg({ text: 'Failed to generate unique token.', isError: true });
+        return;
+      }
+      const created = await res.json();
+      setMsg({ text: `New 6-digit token created: ${created.token}`, isError: false });
+      await loadAdminData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleUserAdmin = async (u) => {
+    setBusy(true);
+    try {
+      await fetch(`${API_URL}/api/admin/users/${u.token}/admin-role`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isAdmin: !u.isAdmin }),
+      });
+      await loadAdminData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleUserStatus = async (u) => {
+    setBusy(true);
+    try {
+      await fetch(`${API_URL}/api/admin/users/${u.token}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isActive: !u.isActive }),
+      });
+      await loadAdminData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteUser = async (token) => {
+    setBusy(true);
+    try {
+      await fetch(`${API_URL}/api/admin/users/${token}`, { method: 'DELETE' });
+      await loadAdminData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteLogsForDate = async (dateStr) => {
+    setBusy(true);
+    try {
+      await fetch(`${API_URL}/api/admin/logs/${dateStr}`, { method: 'DELETE' });
+      await loadAdminData();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!isAdminAuth) {
+    return (
+      <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+        <div style={cardStyle}>
+          <h2 style={{ marginTop: 0 }}>Admin Login</h2>
+          {msg && (
+            <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: msg.isError ? '#fee2e2' : '#dcfce7', color: msg.isError ? '#991b1b' : '#166534', fontSize: '0.9rem' }}>
+              {msg.text}
+            </div>
+          )}
+          <form onSubmit={handleAdminLogin} style={{ display: 'grid', gap: 12 }}>
+            <div>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
+              <input value={username} onChange={(e) => setUsername(e.target.value)} style={inputStyle} />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Default: admin" style={inputStyle} />
+            </div>
+            <button type="submit" disabled={busy} style={primaryBtnStyle}>{busy ? 'Signing in...' : 'Login as Admin'}</button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ maxWidth: 960, margin: '2rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 20 }}>
+        <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Admin Console</h1>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" onClick={() => onNavigate('/')} style={secondaryBtnStyle}>Go to Main Page</button>
+          <button type="button" onClick={() => setIsAdminAuth(false)} style={dangerBtnStyle}>Admin Logout</button>
+        </div>
+      </header>
+
+      {msg && (
+        <div style={{ padding: '10px 14px', borderRadius: 8, marginBottom: 16, background: msg.isError ? '#fee2e2' : '#dcfce7', color: msg.isError ? '#991b1b' : '#166534', fontWeight: 600 }}>
+          {msg.text}
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 20 }}>
+        <section style={cardStyle}>
+          <h3 style={{ marginTop: 0 }}>Reset Admin Password</h3>
+          <form onSubmit={handleResetPassword} style={{ display: 'flex', gap: 8 }}>
+            <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New admin password..." style={inputStyle} />
+            <button type="submit" disabled={busy || !newPassword.trim()} style={primaryBtnStyle}>{busy ? 'Saving...' : 'Reset'}</button>
+          </form>
+        </section>
+
+        <section style={cardStyle}>
+          <h3 style={{ marginTop: 0 }}>Create User Token</h3>
+          <p style={{ fontSize: '0.88rem', color: '#475569', marginTop: 0 }}>
+            Generates a unique 6-digit ID token for a user to register at <strong>/user</strong>.
+          </p>
+          <button type="button" disabled={busy} onClick={handleCreateToken} style={primaryBtnStyle}>
+            {busy ? 'Generating...' : '+ Create User Token'}
+          </button>
+        </section>
+      </div>
+
+      <h3>All Users &amp; Tokens ({users.length})</h3>
+      <div style={{ overflowX: 'auto', border: '1px solid #d1d5db', borderRadius: 10 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
+          <thead>
+            <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
+              <th style={thStyle}>Token (ID)</th>
+              <th style={thStyle}>Username</th>
+              <th style={thStyle}>Role Access</th>
+              <th style={thStyle}>Status</th>
+              <th style={thStyle}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.map((u) => (
+              <tr key={u.token} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                <td style={{ ...tdStyle, fontFamily: 'monospace', fontWeight: 700, fontSize: '1.05rem' }}>{u.token}</td>
+                <td style={tdStyle}>{u.username || <span style={{ color: '#9ca3af' }}>— Unused Token —</span>}</td>
+                <td style={tdStyle}>
+                  <span style={{ ...chipStyle, background: u.isAdmin ? '#ede9fe' : '#f3f4f6', color: u.isAdmin ? '#5b21b6' : '#4b5563' }}>
+                    {u.isAdmin ? 'Admin (All Screens)' : 'Standard (Screens 3–4)'}
+                  </span>
+                </td>
+                <td style={tdStyle}>
+                  <span style={{ ...chipStyle, background: u.isActive ? '#dcfce7' : '#fee2e2', color: u.isActive ? '#166534' : '#991b1b' }}>
+                    {u.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </td>
+                <td style={{ ...tdStyle, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button type="button" disabled={busy} onClick={() => toggleUserAdmin(u)} style={secondaryBtnStyle}>
+                    {u.isAdmin ? 'Remove Admin' : 'Make Admin'}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => toggleUserStatus(u)} style={secondaryBtnStyle}>
+                    {u.isActive ? 'Mark Inactive' : 'Mark Active'}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => deleteUser(u.token)} style={dangerBtnStyle}>
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style={{ marginTop: 28 }}>
+        Activity Logs — Screen 3 &amp; Screen 4 ({(logGroups || []).reduce((s, g) => s + (g.items || []).length, 0)})
+      </h3>
+      {(logGroups || []).length === 0 ? (
+        <p style={{ color: '#6b7280' }}>No Screen 4 activity recorded yet.</p>
+      ) : (
+        <div style={{ display: 'grid', gap: 14 }}>
+          {(logGroups || []).map((grp) => (
+            <div key={grp.date} style={cardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <strong>Date: {grp.date} ({(grp.items || []).length} actions)</strong>
+                <button type="button" disabled={busy} onClick={() => deleteLogsForDate(grp.date)} style={dangerBtnStyle}>
+                  Delete {grp.date} Logs
+                </button>
+              </div>
+              <div style={{ display: 'grid', gap: 6 }}>
+                {(grp.items || []).map((item) => (
+                  <div key={item.id} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '6px 10px', fontSize: '0.88rem', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                    <span><strong>{item.username}</strong>: {item.actionText}</span>
+                    <span style={{ color: '#64748b', whiteSpace: 'nowrap' }}>{new Date(item.createdAt).toLocaleTimeString()}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+function UserRegisterPage({ onSuccess, onNavigate }) {
+  const [token, setToken] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(API_URL + '/api/users/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, username, password }),
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      onSuccess(await res.json());
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>Create User Account</h2>
+        <p style={{ fontSize: '0.88rem', color: '#475569' }}>
+          Enter the 6-digit token provided by Admin along with your desired username and password.
+        </p>
+        {error && (
+          <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: '#fee2e2', color: '#991b1b', fontSize: '0.9rem' }}>
+            {error}
+          </div>
+        )}
+        <form onSubmit={handleRegister} style={{ display: 'grid', gap: 12 }}>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>6-Digit Token (ID)</label>
+            <input maxLength={6} value={token} onChange={(e) => setToken(e.target.value.replace(/\D/g, ''))} placeholder="e.g., 482910" style={inputStyle} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
+            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Choose username..." style={inputStyle} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Choose password..." style={inputStyle} />
+          </div>
+          <button type="submit" disabled={busy} style={primaryBtnStyle}>
+            {busy ? 'Creating Account...' : 'Create Account & Enter'}
+          </button>
+        </form>
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.88rem' }}>
+          Already registered?{' '}
+          <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
+            Sign in here
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+function UserLoginPage({ onSuccess, onNavigate }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(API_URL + '/api/users/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      onSuccess(await res.json());
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 420, margin: '4rem auto', padding: '0 1rem', fontFamily: 'system-ui, sans-serif' }}>
+      <div style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>Squad &amp; Role Manager — Login</h2>
+        {error && (
+          <div style={{ padding: '8px 12px', borderRadius: 6, marginBottom: 12, background: '#fee2e2', color: '#991b1b', fontSize: '0.9rem' }}>
+            {error}
+          </div>
+        )}
+        <form onSubmit={handleLogin} style={{ display: 'grid', gap: 12 }}>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Username</label>
+            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Enter username..." style={inputStyle} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Password</label>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password..." style={inputStyle} />
+          </div>
+          <button type="submit" disabled={busy} style={primaryBtnStyle}>
+            {busy ? 'Signing in...' : 'Login'}
+          </button>
+        </form>
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.88rem' }}>
+          Have a 6-digit token?{' '}
+          <button type="button" onClick={() => onNavigate('/user')} style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
+            Create User Account
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 const styleTag = document.getElementById('disabled-btn-style') || Object.assign(document.createElement('style'), { id: 'disabled-btn-style' });
 styleTag.textContent = 'button:disabled { opacity: 0.55 !important; cursor: not-allowed !important; }';
 document.head.appendChild(styleTag);
