@@ -703,6 +703,130 @@ app.MapDelete("/api/team-players/{teamPlayerId:int}", async (int teamPlayerId, A
     return Results.NoContent();
 });
 
+app.MapPut("/api/teams/{teamId:int}/move-player", async (int teamId, MoveTeamPlayerDto dto, AppDbContext db) =>
+{
+    if (dto.TargetPosition < 1 || dto.TargetPosition > 11)
+        return Results.BadRequest("Position must be between 1 and 11.");
+
+    var team = await db.SelectionTeams
+        .Include(t => t.Selection)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.PlayerRoles)
+                    .ThenInclude(pr => pr.Role)
+                        .ThenInclude(r => r.Attributes)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.PlayerRoles)
+                    .ThenInclude(pr => pr.Role)
+                        .ThenInclude(r => r.LinkedRoles)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.PlayerRoles)
+                    .ThenInclude(pr => pr.Ratings)
+        .Include(t => t.TeamPlayers)
+            .ThenInclude(tp => tp.Player)
+                .ThenInclude(p => p.TeamAssignments)
+        .FirstOrDefaultAsync(t => t.Id == teamId);
+
+    if (team is null) return Results.NotFound("Team not found.");
+
+    var draggedTp = team.TeamPlayers.FirstOrDefault(tp => tp.Id == dto.TeamPlayerId);
+    if (draggedTp is null) return Results.NotFound("Player not found in this team.");
+
+    int oldPos = draggedTp.Position ?? 0;
+    int newPos = dto.TargetPosition;
+    if (oldPos == newPos) return Results.Ok();
+
+    var allBattingRoles = await db.Roles
+        .Include(r => r.Attributes)
+        .Include(r => r.LinkedRoles)
+        .Where(r => r.IsBattingRole)
+        .ToListAsync();
+
+    int CalcPlayerRolePts(Player p, int roleId)
+    {
+        var pr = p.PlayerRoles.FirstOrDefault(x => x.RoleId == roleId);
+        if (pr is null) return 0;
+        var baseSum = pr.Role.Attributes.Sum(a => pr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
+        var linkedSum = pr.Role.LinkedRoles.Sum(lnk =>
+        {
+            var linkedPr = p.PlayerRoles.FirstOrDefault(x => x.RoleId == lnk.TargetRoleId);
+            return linkedPr is null ? 0 : linkedPr.Role.Attributes.Sum(a => linkedPr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == a.Id)?.Score ?? 5);
+        });
+        return baseSum + linkedSum;
+    }
+
+    // Resolves the Batting Role for a player at targetPos; assigns it if missing; returns error message if no Batting Role exists for targetPos
+    string? ResolveAndApplyBattingRole(TeamPlayer tp, int targetPos)
+    {
+        var validRoles = allBattingRoles
+            .Where(r => (r.MinPosition ?? 1) <= targetPos && targetPos <= (r.MaxPosition ?? 11))
+            .ToList();
+
+        if (validRoles.Count == 0)
+            return $"No Batting Role is defined for position #{targetPos}. Cannot drop player here.";
+
+        var validRoleIds = validRoles.Select(r => r.Id).ToHashSet();
+        var existingMatchingPrs = tp.Player.PlayerRoles
+            .Where(pr => validRoleIds.Contains(pr.RoleId))
+            .ToList();
+
+        Role chosenRole;
+        if (existingMatchingPrs.Count > 0)
+        {
+            // Keep current BattingRole if it fits targetPos; otherwise pick highest-point matching BattingRole the player already has
+            var currentStillValid = existingMatchingPrs.FirstOrDefault(pr => pr.RoleId == tp.BattingRoleId);
+            chosenRole = currentStillValid is not null
+                ? currentStillValid.Role
+                : existingMatchingPrs.OrderByDescending(pr => CalcPlayerRolePts(tp.Player, pr.RoleId)).First().Role;
+        }
+        else
+        {
+            // Player does not have a Batting Role for targetPos -> assign the defined Batting Role for that position
+            chosenRole = validRoles.OrderBy(r => r.Id).First();
+            var newPr = new PlayerRole
+            {
+                PlayerId = tp.PlayerId,
+                RoleId = chosenRole.Id,
+                Role = chosenRole,
+                Ratings = chosenRole.Attributes.Select(attr => new PlayerAttributeRating
+                {
+                    RoleAttributeId = attr.Id,
+                    Score = 5
+                }).ToList()
+            };
+            tp.Player.PlayerRoles.Add(newPr);
+            db.PlayerRoles.Add(newPr);
+        }
+
+        // If player was originally selected via a Batting Role tab (RoleId == old BattingRoleId), keep RoleId synced too
+        if (tp.RoleId == null || tp.RoleId == tp.BattingRoleId)
+        {
+            tp.RoleId = chosenRole.Id;
+        }
+        tp.BattingRoleId = chosenRole.Id;
+        tp.Position = targetPos;
+        return null;
+    }
+
+    var occupantTp = team.TeamPlayers.FirstOrDefault(tp => tp.Id != draggedTp.Id && tp.Position == newPos);
+
+    var err1 = ResolveAndApplyBattingRole(draggedTp, newPos);
+    if (err1 is not null) return Results.BadRequest(err1);
+
+    if (occupantTp is not null)
+    {
+        if (oldPos < 1 || oldPos > 11)
+            return Results.BadRequest("Cannot swap because the dragged player has no valid starting position.");
+
+        var err2 = ResolveAndApplyBattingRole(occupantTp, oldPos);
+        if (err2 is not null) return Results.BadRequest(err2);
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
 
 app.MapPut("/api/player-roles/{playerRoleId:int}/ratings", async (int playerRoleId, List<AttributeScoreDto> ratings, AppDbContext db) =>
 {
@@ -949,3 +1073,5 @@ public DbSet<Selection> Selections => Set<Selection>();
 
 public record AddRoleLinkDto(int TargetRoleId);
 public record CopySelectionDto(string Name);
+public record MoveTeamPlayerDto(int TeamPlayerId, int TargetPosition);
+

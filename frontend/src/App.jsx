@@ -786,6 +786,8 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
   const [copyModalSel, setCopyModalSel] = useState(null);
   const [copyName, setCopyName] = useState('');
   const [ratingModal, setRatingModal] = useState(null);
+  const [dragInfo, setDragInfo] = useState(null);
+  const [dragOverSlot, setDragOverSlot] = useState(null);
 
   const getRolePointsForPlayer = (playerId, roleId) => {
     if (!roleId) return null;
@@ -815,6 +817,32 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
     return baseSum + linkedBonus;
   };
 
+  const handleDropOnSlot = async (teamId, targetPos) => {
+    setDragOverSlot(null);
+    if (!dragInfo || dragInfo.teamId !== teamId || dragInfo.fromPos === targetPos) {
+      setDragInfo(null);
+      return;
+    }
+
+    const res = await fetch(API_URL + '/api/teams/' + teamId + '/move-player', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        teamPlayerId: dragInfo.teamPlayerId,
+        targetPosition: targetPos,
+      }),
+    });
+
+    setDragInfo(null);
+    if (!res.ok) {
+      const errMsg = await res.text();
+      alert(errMsg || 'Cannot move player to this position.');
+      return;
+    }
+
+    await onRefresh();
+  };
+
   const openSelectionRatingPopup = (tp) => {
     const player = players.find((p) => p.id === tp.playerId);
     if (!player) return;
@@ -840,7 +868,6 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
       scores: initialScores,
     });
   };
-
   const saveSelectionRatingPopup = async (e) => {
     e.preventDefault();
     if (!ratingModal) return;
@@ -963,17 +990,39 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
               {sel.teams.map((team) => (
                 <div key={team.id} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <strong>{team.name} ({team.players.length}/11)</strong>
                     <button onClick={() => deleteTeam(team.id)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Delete Team</button>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: 8 }}>
+                    Drag &amp; drop players to change or swap positions
                   </div>
 
                   <div style={{ display: 'grid', gap: 6 }}>
                     {slots.map((pos) => {
                       const tp = team.players.find((p) => p.position === pos);
+                      const slotKey = `${team.id}-${pos}`;
+                      const isOver = dragOverSlot === slotKey;
+
                       if (!tp) {
                         return (
-                          <div key={pos} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fff', padding: '7px 10px', borderRadius: 6, border: '1px dashed #cbd5e1', color: '#94a3b8', fontSize: '0.88rem' }}>
+                          <div
+                            key={pos}
+                            onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
+                            onDragLeave={() => setDragOverSlot(null)}
+                            onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              background: isOver ? '#eff6ff' : '#fff',
+                              padding: '7px 10px',
+                              borderRadius: 6,
+                              border: isOver ? '2px dashed #2563eb' : '1px dashed #cbd5e1',
+                              color: '#94a3b8',
+                              fontSize: '0.88rem',
+                            }}
+                          >
                             <strong style={{ minWidth: 26 }}>#{pos}</strong>
                             <span>— Empty Slot —</span>
                           </div>
@@ -985,9 +1034,28 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
                       const showDistinctSelectedRole = tp.roleId && tp.roleId !== tp.battingRoleId;
 
                       return (
-                        <div key={pos} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: '#fff', padding: '7px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                        <div
+                          key={pos}
+                          draggable
+                          onDragStart={() => setDragInfo({ teamId: team.id, teamPlayerId: tp.teamPlayerId, fromPos: pos })}
+                          onDragEnd={() => { setDragInfo(null); setDragOverSlot(null); }}
+                          onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
+                          onDragLeave={() => setDragOverSlot(null)}
+                          onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            background: isOver ? '#eff6ff' : '#fff',
+                            padding: '7px 10px',
+                            borderRadius: 6,
+                            border: isOver ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                            cursor: 'grab',
+                          }}
+                        >
                           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                            <strong style={{ minWidth: 26, color: '#1e3a8a' }}>#{pos}</strong>
+                            <strong style={{ minWidth: 26, color: '#1e3a8a' }}>⋮⋮ #{pos}</strong>
                             <div>
                               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                                 <button type="button" onClick={() => openSelectionRatingPopup(tp)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
@@ -1035,7 +1103,14 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
             <form onSubmit={saveSelectionRatingPopup}>
               <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: 10, marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <label style={{ fontWeight: 700, color: '#166534' }}>Performance (0–10):</label>
-                <input type="number" min="0" max="10" value={ratingModal.perf} onChange={(e) => setRatingModal({ ...ratingModal, perf: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })} style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #86efac' }} />
+                <input
+                  type="number"
+                  min="0"
+                  max="10"
+                  value={ratingModal.perf}
+                  onChange={(e) => setRatingModal({ ...ratingModal, perf: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })}
+                  style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #86efac' }}
+                />
               </div>
 
               {ratingModal.visibleRoles.length === 0 ? (
@@ -1056,7 +1131,10 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
                               value={ratingModal.scores[attr.attributeId] ?? 0}
                               onChange={(e) => {
                                 const val = Math.max(0, Math.min(10, Number(e.target.value) || 0));
-                                setRatingModal({ ...ratingModal, scores: { ...ratingModal.scores, [attr.attributeId]: val } });
+                                setRatingModal({
+                                  ...ratingModal,
+                                  scores: { ...ratingModal.scores, [attr.attributeId]: val },
+                                });
                               }}
                               style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #cbd5e1' }}
                             />
@@ -1095,6 +1173,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
     </div>
   );
 }
+
 
 const cardStyle = { border: '1px solid #d1d5db', borderRadius: 10, padding: 16, marginBottom: 16, background: '#fff' };
 const inputStyle = { flex: 1, width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 6, border: '1px solid #9ca3af' };
