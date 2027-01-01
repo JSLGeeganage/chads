@@ -9,6 +9,19 @@ export default function App() {
   const [players, setPlayers] = useState([]);
   const [selections, setSelections] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [activeAction, setActiveAction] = useState(null);
+  const [popupModal, setPopupModal] = useState(null); // { title, message, type: 'error' | 'success' }
+  const [confirmModal, setConfirmModal] = useState(null); // { title, message, onConfirm }
+
+  const isBusy = activeAction !== null;
+
+  const showPopup = (message, title = 'Notice', type = 'error') => {
+    setPopupModal({ title, message, type });
+  };
+
+  const showConfirm = (message, onConfirm, title = 'Confirm Action') => {
+    setConfirmModal({ title, message, onConfirm });
+  };
 
   const loadAll = async () => {
     try {
@@ -22,6 +35,16 @@ export default function App() {
       setSelections(await selRes.json());
     } finally {
       setLoading(false);
+    }
+  };
+
+  const runAction = async (actionKey, fn) => {
+    if (isBusy) return;
+    setActiveAction(actionKey);
+    try {
+      await fn();
+    } finally {
+      setActiveAction(null);
     }
   };
 
@@ -39,16 +62,16 @@ export default function App() {
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, borderBottom: '2px solid #e5e7eb', paddingBottom: 12, marginBottom: 24 }}>
         <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Squad &amp; Role Manager</h1>
         <nav style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button onClick={() => setActiveTab('roles')} style={tabBtnStyle(activeTab === 'roles')}>
+          <button disabled={isBusy} onClick={() => setActiveTab('roles')} style={tabBtnStyle(activeTab === 'roles')}>
             1. Roles &amp; Attributes
           </button>
-          <button onClick={() => { setFocusedPlayerId(null); setActiveTab('players'); }} style={tabBtnStyle(activeTab === 'players')}>
+          <button disabled={isBusy} onClick={() => { setFocusedPlayerId(null); setActiveTab('players'); }} style={tabBtnStyle(activeTab === 'players')}>
             2. Players &amp; Ratings
           </button>
-          <button onClick={() => setActiveTab('by-role')} style={tabBtnStyle(activeTab === 'by-role')}>
+          <button disabled={isBusy} onClick={() => setActiveTab('by-role')} style={tabBtnStyle(activeTab === 'by-role')}>
             3. Players by Role
           </button>
-          <button onClick={() => setActiveTab('selections')} style={tabBtnStyle(activeTab === 'selections')}>
+          <button disabled={isBusy} onClick={() => setActiveTab('selections')} style={tabBtnStyle(activeTab === 'selections')}>
             4. Selections &amp; Teams
           </button>
         </nav>
@@ -57,36 +80,75 @@ export default function App() {
       {loading ? (
         <p>Connecting to .NET 10 backend...</p>
       ) : activeTab === 'roles' ? (
-        <RolesScreen roles={roles} onRefresh={loadAll} />
+        <RolesScreen roles={roles} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} showConfirm={showConfirm} />
       ) : activeTab === 'players' ? (
-        <PlayersScreen
-          players={players}
-          roles={roles}
-          focusedPlayerId={focusedPlayerId}
-          onClearFocus={() => setFocusedPlayerId(null)}
-          onRefresh={loadAll}
-        />
+        <PlayersScreen players={players} roles={roles} focusedPlayerId={focusedPlayerId} onClearFocus={() => setFocusedPlayerId(null)} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} showConfirm={showConfirm} />
       ) : activeTab === 'by-role' ? (
-        <PlayersByRoleScreen
-          roles={roles}
-          players={players}
-          selections={selections}
-          onSelectPlayer={openPlayerOnly}
-          onRefresh={loadAll}
-        />
+        <PlayersByRoleScreen roles={roles} players={players} selections={selections} onSelectPlayer={openPlayerOnly} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} />
       ) : (
-        <SelectionsScreen
-          selections={selections}
-          roles={roles}
-          players={players}
-          onRefresh={loadAll}
-        />
+        <SelectionsScreen selections={selections} roles={roles} players={players} onRefresh={loadAll} isBusy={isBusy} activeAction={activeAction} runAction={runAction} showPopup={showPopup} showConfirm={showConfirm} />
+      )}
+
+      {isBusy && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 999 }}>
+          <div style={{ background: '#fff', borderRadius: 12, padding: '20px 28px', boxShadow: '0 20px 40px rgba(0,0,0,0.25)', display: 'flex', alignItems: 'center', gap: 12, fontSize: '1.05rem', fontWeight: 700, color: '#1e3a8a' }}>
+            <span style={{ fontSize: '1.3rem' }}>⏳</span>
+            <span>Saving changes, please wait...</span>
+          </div>
+        </div>
+      )}
+
+      {popupModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}>
+          <div style={{ background: '#fff', borderRadius: 12, maxWidth: 420, width: '100%', padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.25)', borderTop: `5px solid ${popupModal.type === 'success' ? '#16a34a' : '#dc2626'}` }}>
+            <h3 style={{ marginTop: 0, color: popupModal.type === 'success' ? '#166534' : '#991b1b' }}>
+              {popupModal.title}
+            </h3>
+            <p style={{ fontSize: '0.95rem', color: '#334155', lineHeight: 1.5, marginBottom: 18 }}>
+              {popupModal.message}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" autoFocus onClick={() => setPopupModal(null)} style={primaryBtnStyle}>
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}>
+          <div style={{ background: '#fff', borderRadius: 12, maxWidth: 420, width: '100%', padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.25)', borderTop: '5px solid #dc2626' }}>
+            <h3 style={{ marginTop: 0, color: '#991b1b' }}>{confirmModal.title}</h3>
+            <p style={{ fontSize: '0.95rem', color: '#334155', lineHeight: 1.5, marginBottom: 18 }}>
+              {confirmModal.message}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" onClick={() => setConfirmModal(null)} style={secondaryBtnStyle}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  const action = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  action();
+                }}
+                style={{ ...primaryBtnStyle, background: '#dc2626' }}
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
 }
 
-function RolesScreen({ roles, onRefresh }) {
+
+function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm }) {
   const [roleName, setRoleName] = useState('');
   const [displayOrder, setDisplayOrder] = useState(0);
   const [isBattingRole, setIsBattingRole] = useState(false);
@@ -106,79 +168,90 @@ function RolesScreen({ roles, onRefresh }) {
     setAttrInput('');
   };
 
-  const createRole = async (e) => {
+  const createRole = (e) => {
     e.preventDefault();
     if (!roleName.trim()) return;
-    const res = await fetch(API_URL + '/api/roles', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: roleName,
-        attributes: draftAttrs,
-        isBattingRole,
-        minPosition: isBattingRole ? Number(minPosition) : null,
-        maxPosition: isBattingRole ? Number(maxPosition) : null,
-        hiddenFromSelection,
-        displayOrder: Number(displayOrder) || 0,
-      }),
+    runAction('create-role', async () => {
+      const res = await fetch(API_URL + '/api/roles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: roleName,
+          attributes: draftAttrs,
+          isBattingRole,
+          minPosition: isBattingRole ? Number(minPosition) : null,
+          maxPosition: isBattingRole ? Number(maxPosition) : null,
+          hiddenFromSelection,
+          displayOrder: Number(displayOrder) || 0,
+        }),
+      });
+      if (!res.ok) {
+        showPopup(await res.text(), 'Cannot Create Role', 'error');
+        return;
+      }
+      setRoleName('');
+      setDisplayOrder(0);
+      setIsBattingRole(false);
+      setMinPosition(1);
+      setMaxPosition(11);
+      setHiddenFromSelection(false);
+      setDraftAttrs([]);
+      await onRefresh();
     });
-    if (!res.ok) {
-      alert(await res.text());
-      return;
-    }
-    setRoleName('');
-    setDisplayOrder(0);
-    setIsBattingRole(false);
-    setMinPosition(1);
-    setMaxPosition(11);
-    setHiddenFromSelection(false);
-    setDraftAttrs([]);
-    onRefresh();
   };
 
-  const updateRoleOrder = async (role) => {
+  const updateRoleOrder = (role) => runAction(`order-${role.id}`, async () => {
     const newOrder = Number(orderDraftByRole[role.id] ?? role.displayOrder ?? 0);
     await fetch(API_URL + '/api/roles/' + role.id + '/order', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ displayOrder: newOrder }),
     });
-    onRefresh();
-  };
+    await onRefresh();
+  });
 
-  const addAttributeToExistingRole = async (roleId) => {
+  const addAttributeToExistingRole = (roleId) => {
     const name = (extraAttrByRole[roleId] || '').trim();
     if (!name) return;
-    await fetch(API_URL + '/api/roles/' + roleId + '/attributes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
+    runAction(`add-attr-${roleId}`, async () => {
+      await fetch(API_URL + '/api/roles/' + roleId + '/attributes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      setExtraAttrByRole({ ...extraAttrByRole, [roleId]: '' });
+      await onRefresh();
     });
-    setExtraAttrByRole({ ...extraAttrByRole, [roleId]: '' });
-    onRefresh();
   };
 
-  const addRoleLink = async (sourceRoleId) => {
+  const addRoleLink = (sourceRoleId) => {
     const targetRoleId = Number(selectedLinkByRole[sourceRoleId]);
     if (!targetRoleId) return;
-    await fetch(API_URL + '/api/roles/' + sourceRoleId + '/links', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetRoleId }),
+    runAction(`link-role-${sourceRoleId}`, async () => {
+      await fetch(API_URL + '/api/roles/' + sourceRoleId + '/links', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetRoleId }),
+      });
+      setSelectedLinkByRole({ ...selectedLinkByRole, [sourceRoleId]: '' });
+      await onRefresh();
     });
-    setSelectedLinkByRole({ ...selectedLinkByRole, [sourceRoleId]: '' });
-    onRefresh();
   };
 
-  const removeRoleLink = async (linkId) => {
+  const removeRoleLink = (linkId) => runAction(`unlink-${linkId}`, async () => {
     await fetch(API_URL + '/api/role-links/' + linkId, { method: 'DELETE' });
-    onRefresh();
+    await onRefresh();
+  });
+
+    const deleteRole = (roleId) => {
+    showConfirm('Delete this role?', () => {
+      runAction(`del-role-${roleId}`, async () => {
+        await fetch(API_URL + '/api/roles/' + roleId, { method: 'DELETE' });
+        await onRefresh();
+      });
+    }, 'Delete Role');
   };
 
-  const deleteRole = async (roleId) => {
-    await fetch(API_URL + '/api/roles/' + roleId, { method: 'DELETE' });
-    onRefresh();
-  };
   return (
     <div>
       <section style={cardStyle}>
@@ -200,7 +273,6 @@ function RolesScreen({ roles, onRefresh }) {
               <input type="checkbox" checked={isBattingRole} onChange={(e) => setIsBattingRole(e.target.checked)} />
               Is Batting Role (position range 1–11, non-overlapping)
             </label>
-
             {isBattingRole && (
               <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                 <div>
@@ -213,7 +285,6 @@ function RolesScreen({ roles, onRefresh }) {
                 </div>
               </div>
             )}
-
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, cursor: 'pointer' }}>
               <input type="checkbox" checked={hiddenFromSelection} onChange={(e) => setHiddenFromSelection(e.target.checked)} />
               Hidden from selection screen
@@ -224,7 +295,7 @@ function RolesScreen({ roles, onRefresh }) {
             <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Assign Attributes</label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input value={attrInput} onChange={(e) => setAttrInput(e.target.value)} placeholder="e.g., Timing, Power" style={inputStyle} />
-              <button type="button" onClick={addDraftAttr} style={secondaryBtnStyle}>+ Add Attribute</button>
+              <button type="button" disabled={isBusy} onClick={addDraftAttr} style={secondaryBtnStyle}>+ Add Attribute</button>
             </div>
           </div>
 
@@ -232,12 +303,14 @@ function RolesScreen({ roles, onRefresh }) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
               {draftAttrs.map((attr) => (
                 <span key={attr} style={chipStyle}>
-                  {attr} <button type="button" onClick={() => setDraftAttrs(draftAttrs.filter((a) => a !== attr))} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold' }}>x</button>
+                  {attr} <button type="button" disabled={isBusy} onClick={() => setDraftAttrs(draftAttrs.filter((a) => a !== attr))} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold' }}>x</button>
                 </span>
               ))}
             </div>
           )}
-          <button type="submit" style={primaryBtnStyle}>Save Role</button>
+          <button type="submit" disabled={isBusy} style={primaryBtnStyle}>
+            {activeAction === 'create-role' ? 'Saving...' : 'Save Role'}
+          </button>
         </form>
       </section>
       <h3>Existing Roles ({roles.length})</h3>
@@ -253,23 +326,20 @@ function RolesScreen({ roles, onRefresh }) {
                   <strong style={{ fontSize: '1.1rem' }}>{role.name}</strong>
                   <span style={{ ...chipStyle, background: '#e2e8f0', color: '#334155' }}>Order: {role.displayOrder ?? 0}</span>
                   {role.isBattingRole && (
-                    <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e' }}>
-                      Batting Role (Pos {role.minPosition}–{role.maxPosition})
-                    </span>
+                    <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e' }}>Batting Role (Pos {role.minPosition}–{role.maxPosition})</span>
                   )}
                   {role.hiddenFromSelection && (
                     <span style={{ ...chipStyle, background: '#f3f4f6', color: '#4b5563' }}>Hidden from Selection</span>
                   )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    type="number"
-                    value={orderDraftByRole[role.id] ?? role.displayOrder ?? 0}
-                    onChange={(e) => setOrderDraftByRole({ ...orderDraftByRole, [role.id]: e.target.value })}
-                    style={{ width: 64, padding: '4px 6px', borderRadius: 6, border: '1px solid #9ca3af', textAlign: 'center' }}
-                  />
-                  <button type="button" onClick={() => updateRoleOrder(role)} style={secondaryBtnStyle}>Set Order</button>
-                  <button onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>Delete Role</button>
+                  <input type="number" value={orderDraftByRole[role.id] ?? role.displayOrder ?? 0} onChange={(e) => setOrderDraftByRole({ ...orderDraftByRole, [role.id]: e.target.value })} style={{ width: 64, padding: '4px 6px', borderRadius: 6, border: '1px solid #9ca3af', textAlign: 'center' }} />
+                  <button type="button" disabled={isBusy} onClick={() => updateRoleOrder(role)} style={secondaryBtnStyle}>
+                    {activeAction === `order-${role.id}` ? 'Saving...' : 'Set Order'}
+                  </button>
+                  <button disabled={isBusy} onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>
+                    {activeAction === `del-role-${role.id}` ? 'Deleting...' : 'Delete Role'}
+                  </button>
                 </div>
               </div>
 
@@ -279,7 +349,9 @@ function RolesScreen({ roles, onRefresh }) {
 
               <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                 <input value={extraAttrByRole[role.id] || ''} onChange={(e) => setExtraAttrByRole({ ...extraAttrByRole, [role.id]: e.target.value })} placeholder="Add another attribute..." style={inputStyle} />
-                <button onClick={() => addAttributeToExistingRole(role.id)} style={secondaryBtnStyle}>Add</button>
+                <button disabled={isBusy} onClick={() => addAttributeToExistingRole(role.id)} style={secondaryBtnStyle}>
+                  {activeAction === `add-attr-${role.id}` ? 'Adding...' : 'Add'}
+                </button>
               </div>
 
               <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #e5e7eb' }}>
@@ -288,7 +360,7 @@ function RolesScreen({ roles, onRefresh }) {
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
                     {linkedList.map((lnk) => (
                       <span key={lnk.linkId} style={{ ...chipStyle, background: '#dcfce7', color: '#166534' }}>
-                        + {lnk.RoleName || lnk.roleName} <button type="button" onClick={() => removeRoleLink(lnk.linkId)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold', color: '#166534' }}>x</button>
+                        + {lnk.RoleName || lnk.roleName} <button type="button" disabled={isBusy} onClick={() => removeRoleLink(lnk.linkId)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold', color: '#166534' }}>x</button>
                       </span>
                     ))}
                   </div>
@@ -298,7 +370,9 @@ function RolesScreen({ roles, onRefresh }) {
                     <option value="">-- Select role to link --</option>
                     {linkableRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
-                  <button type="button" onClick={() => addRoleLink(role.id)} disabled={!selectedLinkByRole[role.id]} style={secondaryBtnStyle}>+ Link Role</button>
+                  <button type="button" disabled={isBusy || !selectedLinkByRole[role.id]} onClick={() => addRoleLink(role.id)} style={secondaryBtnStyle}>
+                    {activeAction === `link-role-${role.id}` ? 'Linking...' : '+ Link Role'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -309,7 +383,7 @@ function RolesScreen({ roles, onRefresh }) {
   );
 }
 
-function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefresh }) {
+function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm }) {
   const [playerName, setPlayerName] = useState('');
   const [selectedRoleByPlayer, setSelectedRoleByPlayer] = useState({});
   const [draftScores, setDraftScores] = useState({});
@@ -318,37 +392,35 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
 
   const visiblePlayers = focusedPlayerId ? players.filter((p) => p.id === focusedPlayerId) : players;
 
-  const isPlayerExpanded = (playerId) => {
-    if (focusedPlayerId === playerId) return true;
-    return !!expandedPlayers[playerId];
-  };
+  const isPlayerExpanded = (playerId) => focusedPlayerId === playerId || !!expandedPlayers[playerId];
+  const togglePlayerFold = (playerId) => setExpandedPlayers((prev) => ({ ...prev, [playerId]: !prev[playerId] }));
 
-  const togglePlayerFold = (playerId) => {
-    setExpandedPlayers((prev) => ({ ...prev, [playerId]: !prev[playerId] }));
-  };
-
-  const createPlayer = async (e) => {
+  const createPlayer = (e) => {
     e.preventDefault();
     if (!playerName.trim()) return;
-    await fetch(API_URL + '/api/players', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: playerName }),
+    runAction('create-player', async () => {
+      await fetch(API_URL + '/api/players', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: playerName }),
+      });
+      setPlayerName('');
+      await onRefresh();
     });
-    setPlayerName('');
-    onRefresh();
   };
 
-  const assignRole = async (playerId) => {
+  const assignRole = (playerId) => {
     const roleId = Number(selectedRoleByPlayer[playerId]);
     if (!roleId) return;
-    await fetch(API_URL + '/api/players/' + playerId + '/roles', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roleId }),
+    runAction(`assign-role-${playerId}`, async () => {
+      await fetch(API_URL + '/api/players/' + playerId + '/roles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roleId }),
+      });
+      setSelectedRoleByPlayer({ ...selectedRoleByPlayer, [playerId]: '' });
+      await onRefresh();
     });
-    setSelectedRoleByPlayer({ ...selectedRoleByPlayer, [playerId]: '' });
-    onRefresh();
   };
 
   const getScoreValue = (pr, attr) => draftScores[pr.playerRoleId]?.[attr.attributeId] ?? attr.score;
@@ -361,7 +433,7 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     }));
   };
 
-  const saveRatings = async (pr) => {
+  const saveRatings = (pr) => runAction(`save-ratings-${pr.playerRoleId}`, async () => {
     const payload = pr.attributes.map((attr) => ({
       attributeId: attr.attributeId,
       score: getScoreValue(pr, attr),
@@ -371,33 +443,39 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    onRefresh();
-    alert('Ratings saved and snapshot recorded!');
-  };
+    await onRefresh();
+  });
 
-  const removePlayerRole = async (id) => {
+  const removePlayerRole = (id) => runAction(`rem-pr-${id}`, async () => {
     await fetch(API_URL + '/api/player-roles/' + id, { method: 'DELETE' });
-    onRefresh();
+    await onRefresh();
+  });
+
+   const deletePlayer = (id) => {
+    showConfirm('Delete this player?', () => {
+      runAction(`del-player-${id}`, async () => {
+        await fetch(API_URL + '/api/players/' + id, { method: 'DELETE' });
+        if (focusedPlayerId === id) onClearFocus();
+        await onRefresh();
+      });
+    }, 'Delete Player');
   };
 
-  const deletePlayer = async (id) => {
-    await fetch(API_URL + '/api/players/' + id, { method: 'DELETE' });
-    if (focusedPlayerId === id) onClearFocus();
-    onRefresh();
-  };
   return (
     <div>
       {focusedPlayerId ? (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '10px 14px', borderRadius: 8, marginBottom: 16 }}>
           <span>Showing selected player</span>
-          <button onClick={onClearFocus} style={secondaryBtnStyle}>Show All Players</button>
+          <button disabled={isBusy} onClick={onClearFocus} style={secondaryBtnStyle}>Show All Players</button>
         </div>
       ) : (
         <section style={cardStyle}>
           <h2 style={{ marginTop: 0 }}>Add New Player</h2>
           <form onSubmit={createPlayer} style={{ display: 'flex', gap: 8 }}>
             <input value={playerName} onChange={(e) => setPlayerName(e.target.value)} placeholder="Player name..." style={inputStyle} />
-            <button type="submit" style={primaryBtnStyle}>Add Player</button>
+            <button type="submit" disabled={isBusy} style={primaryBtnStyle}>
+              {activeAction === 'create-player' ? 'Adding...' : 'Add Player'}
+            </button>
           </form>
         </section>
       )}
@@ -412,16 +490,14 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
           return (
             <div key={player.id} style={cardStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <button
-                  type="button"
-                  onClick={() => togglePlayerFold(player.id)}
-                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontSize: '1.15rem', fontWeight: 700, color: '#111827' }}
-                >
+                <button type="button" onClick={() => togglePlayerFold(player.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontSize: '1.15rem', fontWeight: 700, color: '#111827' }}>
                   <span>{isOpen ? '▾' : '▸'}</span>
                   <span>{player.name}</span>
                   <span style={{ fontSize: '0.82rem', fontWeight: 500, color: '#6b7280' }}>({player.roles.length} roles)</span>
                 </button>
-                <button onClick={() => deletePlayer(player.id)} style={dangerBtnStyle}>Delete Player</button>
+                <button disabled={isBusy} onClick={() => deletePlayer(player.id)} style={dangerBtnStyle}>
+                  {activeAction === `del-player-${player.id}` ? 'Deleting...' : 'Delete Player'}
+                </button>
               </div>
 
               {isOpen && (
@@ -431,7 +507,9 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
                       <option value="">-- Select role to assign --</option>
                       {availableRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                     </select>
-                    <button onClick={() => assignRole(player.id)} disabled={!selectedRoleByPlayer[player.id]} style={secondaryBtnStyle}>Assign Role</button>
+                    <button disabled={isBusy || !selectedRoleByPlayer[player.id]} onClick={() => assignRole(player.id)} style={secondaryBtnStyle}>
+                      {activeAction === `assign-role-${player.id}` ? 'Assigning...' : 'Assign Role'}
+                    </button>
                   </div>
 
                   <div style={{ display: 'grid', gap: 12 }}>
@@ -446,7 +524,9 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
                               <button type="button" onClick={() => setOpenHistoryByPR({ ...openHistoryByPR, [pr.playerRoleId]: !isHistoryOpen })} style={secondaryBtnStyle}>
                                 {isHistoryOpen ? 'Hide History' : 'History (' + historyList.length + ')'}
                               </button>
-                              <button onClick={() => removePlayerRole(pr.playerRoleId)} style={dangerBtnStyle}>Remove Role</button>
+                              <button disabled={isBusy} onClick={() => removePlayerRole(pr.playerRoleId)} style={dangerBtnStyle}>
+                                {activeAction === `rem-pr-${pr.playerRoleId}` ? 'Removing...' : 'Remove Role'}
+                              </button>
                             </div>
                           </div>
                           <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
@@ -461,7 +541,9 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
                               );
                             })}
                           </div>
-                          <button onClick={() => saveRatings(pr)} style={primaryBtnStyle}>Save {pr.roleName} Ratings</button>
+                          <button disabled={isBusy} onClick={() => saveRatings(pr)} style={primaryBtnStyle}>
+                            {activeAction === `save-ratings-${pr.playerRoleId}` ? 'Saving...' : `Save ${pr.roleName} Ratings`}
+                          </button>
 
                           {isHistoryOpen && (
                             <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #cbd5e1' }}>
@@ -498,7 +580,7 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
   );
 }
 
-function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRefresh }) {
+function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRefresh, isBusy, activeAction, runAction, showPopup }) {
   const [selectedTab, setSelectedTab] = useState('all');
   const [sortBy, setSortBy] = useState('overall');
   const [sortDir, setSortDir] = useState('desc');
@@ -563,39 +645,42 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     return baseSum + linkedBonus + getPlayerRoleForm(player, role);
   };
 
-  const assignToTeam = async (teamId, playerId, replaceTeamPlayerId = null) => {
-    const res = await fetch(API_URL + '/api/teams/' + teamId + '/players', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        playerId,
-        roleId: selectedTab === 'all' ? null : Number(selectedTab),
-        replaceTeamPlayerId,
-      }),
-    });
-
-    if (res.status === 409) {
-      const data = await res.json();
-      setConflictModal({
-        teamId,
-        playerId,
-        incomingPlayerName: players.find((p) => p.id === playerId)?.name || 'Player',
-        ...data,
+  const assignToTeam = (teamId, playerId, replaceTeamPlayerId = null) => {
+    const key = replaceTeamPlayerId ? `replace-${replaceTeamPlayerId}` : `assign-${teamId}-${playerId}`;
+    runAction(key, async () => {
+      const res = await fetch(API_URL + '/api/teams/' + teamId + '/players', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerId,
+          roleId: selectedTab === 'all' ? null : Number(selectedTab),
+          replaceTeamPlayerId,
+        }),
       });
+
+      if (res.status === 409) {
+        const data = await res.json();
+        setConflictModal({
+          teamId,
+          playerId,
+          incomingPlayerName: players.find((p) => p.id === playerId)?.name || 'Player',
+          ...data,
+        });
+        setOpenMenuPlayerId(null);
+        setHoveredSelectionId(null);
+        return;
+      }
+
+      if (!res.ok) {
+        showPopup(await res.text(), 'Assignment Failed', 'error');
+        return;
+      }
+
+      setConflictModal(null);
       setOpenMenuPlayerId(null);
       setHoveredSelectionId(null);
-      return;
-    }
-
-    if (!res.ok) {
-      alert(await res.text());
-      return;
-    }
-
-    setConflictModal(null);
-    setOpenMenuPlayerId(null);
-    setHoveredSelectionId(null);
-    await onRefresh();
+      await onRefresh();
+    });
   };
 
   if (selectedTab === 'all') {
@@ -637,17 +722,11 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
           <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
             <thead>
               <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
-                <th onClick={() => handleHeaderSort('name', 'asc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
-                  Player Name{sortIndicator('name')}
-                </th>
+                <th onClick={() => handleHeaderSort('name', 'asc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>Player Name{sortIndicator('name')}</th>
                 {roles.map((r) => (
-                  <th key={r.id} onClick={() => handleHeaderSort(String(r.id), 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
-                    {r.name}{sortIndicator(String(r.id))}
-                  </th>
+                  <th key={r.id} onClick={() => handleHeaderSort(String(r.id), 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>{r.name}{sortIndicator(String(r.id))}</th>
                 ))}
-                <th onClick={() => handleHeaderSort('overall', 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
-                  Overall Point{sortIndicator('overall')}
-                </th>
+                <th onClick={() => handleHeaderSort('overall', 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>Overall Point{sortIndicator('overall')}</th>
               </tr>
             </thead>
             <tbody>
@@ -688,14 +767,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
       }
       const form = getPlayerRoleForm(p, activeRole);
 
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        attributes: pr.attributes,
-        bonus,
-        form,
-        total: baseSum + bonus + form,
-      };
+      return { playerId: p.id, playerName: p.name, attributes: pr.attributes, bonus, form, total: baseSum + bonus + form };
     })
     .filter(Boolean);
 
@@ -728,23 +800,13 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
         <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
           <thead>
             <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
-              <th onClick={() => handleHeaderSort('name', 'asc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
-                Player Name{sortIndicator('name')}
-              </th>
+              <th onClick={() => handleHeaderSort('name', 'asc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>Player Name{sortIndicator('name')}</th>
               {activeRole.attributes.map((attr) => (
-                <th key={attr.id} onClick={() => handleHeaderSort(String(attr.id), 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
-                  {attr.name}{sortIndicator(String(attr.id))}
-                </th>
+                <th key={attr.id} onClick={() => handleHeaderSort(String(attr.id), 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>{attr.name}{sortIndicator(String(attr.id))}</th>
               ))}
-              <th onClick={() => handleHeaderSort('bonus', 'desc')} style={{ ...thStyle, color: '#166534', cursor: 'pointer', userSelect: 'none' }}>
-                Bonus{sortIndicator('bonus')}
-              </th>
-              <th onClick={() => handleHeaderSort('form', 'desc')} style={{ ...thStyle, color: '#9a3412', cursor: 'pointer', userSelect: 'none' }}>
-                Form{sortIndicator('form')}
-              </th>
-              <th onClick={() => handleHeaderSort('total', 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
-                Point{sortIndicator('total')}
-              </th>
+              <th onClick={() => handleHeaderSort('bonus', 'desc')} style={{ ...thStyle, color: '#166534', cursor: 'pointer', userSelect: 'none' }}>Bonus{sortIndicator('bonus')}</th>
+              <th onClick={() => handleHeaderSort('form', 'desc')} style={{ ...thStyle, color: '#9a3412', cursor: 'pointer', userSelect: 'none' }}>Form{sortIndicator('form')}</th>
+              <th onClick={() => handleHeaderSort('total', 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>Point{sortIndicator('total')}</th>
             </tr>
           </thead>
           <tbody>
@@ -753,12 +815,12 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
               return (
                 <tr key={row.playerId} style={{ borderBottom: '1px solid #e5e7eb' }}>
                   <td style={{ ...tdStyle, position: 'relative' }}>
-                    <button type="button" onClick={() => { setOpenMenuPlayerId(isMenuOpen ? null : row.playerId); setHoveredSelectionId(activeSelections[0]?.id ?? null); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+                    <button type="button" disabled={isBusy} onClick={() => { setOpenMenuPlayerId(isMenuOpen ? null : row.playerId); setHoveredSelectionId(activeSelections[0]?.id ?? null); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
                       {row.playerName} ▾
                     </button>
                     {isMenuOpen && (
                       <div style={{ position: 'absolute', left: 12, top: '100%', zIndex: 30, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, boxShadow: '0 8px 20px rgba(0,0,0,0.12)', minWidth: 220, padding: 6 }}>
-                        <button type="button" onClick={() => { setOpenMenuPlayerId(null); onSelectPlayer(row.playerId); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: '#f8fafc', borderRadius: 4, cursor: 'pointer', fontWeight: 600, marginBottom: 4 }}>
+                        <button type="button" disabled={isBusy} onClick={() => { setOpenMenuPlayerId(null); onSelectPlayer(row.playerId); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: '#f8fafc', borderRadius: 4, cursor: 'pointer', fontWeight: 600, marginBottom: 4 }}>
                           Edit Player Ratings →
                         </button>
                         <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b', padding: '4px 8px', borderTop: '1px solid #e2e8f0' }}>Assign to Team:</div>
@@ -774,7 +836,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
                               {isExpanded && (
                                 <div style={{ position: 'absolute', left: '100%', top: 0, zIndex: 40, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, boxShadow: '0 8px 20px rgba(0,0,0,0.12)', minWidth: 190, padding: 6 }}>
                                   {sel.teams.map((t) => (
-                                    <button key={t.id} type="button" disabled={alreadyInSel} onClick={() => assignToTeam(t.id, row.playerId)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: 'none', cursor: alreadyInSel ? 'not-allowed' : 'pointer', color: alreadyInSel ? '#9ca3af' : '#111827', fontSize: '0.88rem' }}>
+                                    <button key={t.id} type="button" disabled={isBusy || alreadyInSel} onClick={() => assignToTeam(t.id, row.playerId)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', border: 'none', background: 'none', cursor: alreadyInSel ? 'not-allowed' : 'pointer', color: alreadyInSel ? '#9ca3af' : '#111827', fontSize: '0.88rem' }}>
                                       {t.name} ({t.players.length}/11)
                                     </button>
                                   ))}
@@ -808,21 +870,24 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
               <strong>{conflictModal.incomingPlayerName}</strong> requires a position between <strong>#{conflictModal.minPosition}</strong> and <strong>#{conflictModal.maxPosition}</strong> ({conflictModal.battingRoleName}). Choose a player below to replace, or cancel:
             </p>
             <div style={{ display: 'grid', gap: 8, margin: '14px 0' }}>
-              {(conflictModal.occupants || []).map((occ) => (
-                <div key={occ.teamPlayerId || occ.TeamPlayerId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8 }}>
-                  <div>
-                    <span style={{ fontWeight: 700, marginRight: 8 }}>#{occ.position || occ.Position}</span>
-                    <strong>{occ.playerName || occ.PlayerName}</strong>
-                    <span style={{ fontSize: '0.8rem', color: '#64748b', marginLeft: 6 }}>({occ.roleName || occ.RoleName})</span>
+              {(conflictModal.occupants || []).map((occ) => {
+                const occId = occ.teamPlayerId || occ.TeamPlayerId;
+                return (
+                  <div key={occId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8 }}>
+                    <div>
+                      <span style={{ fontWeight: 700, marginRight: 8 }}>#{occ.position || occ.Position}</span>
+                      <strong>{occ.playerName || occ.PlayerName}</strong>
+                      <span style={{ fontSize: '0.8rem', color: '#64748b', marginLeft: 6 }}>({occ.roleName || occ.RoleName})</span>
+                    </div>
+                    <button type="button" disabled={isBusy} onClick={() => assignToTeam(conflictModal.teamId, conflictModal.playerId, occId)} style={primaryBtnStyle}>
+                      {activeAction === `replace-${occId}` ? 'Replacing...' : 'Replace'}
+                    </button>
                   </div>
-                  <button type="button" onClick={() => assignToTeam(conflictModal.teamId, conflictModal.playerId, occ.teamPlayerId || occ.TeamPlayerId)} style={primaryBtnStyle}>
-                    Replace
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" onClick={() => setConflictModal(null)} style={secondaryBtnStyle}>Cancel Selection</button>
+              <button type="button" disabled={isBusy} onClick={() => setConflictModal(null)} style={secondaryBtnStyle}>Cancel Selection</button>
             </div>
           </div>
         </div>
@@ -831,7 +896,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
   );
 }
 
-function SelectionsScreen({ selections, roles, players, onRefresh }) {
+function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm }) {
   const [selectionName, setSelectionName] = useState('');
   const [teamNameBySelection, setTeamNameBySelection] = useState({});
   const [copyModalSel, setCopyModalSel] = useState(null);
@@ -842,13 +907,8 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
   const [expandedSelections, setExpandedSelections] = useState({});
   const [expandedTeams, setExpandedTeams] = useState({});
 
-  const toggleSelectionFold = (selId) => {
-    setExpandedSelections((prev) => ({ ...prev, [selId]: !prev[selId] }));
-  };
-
-  const toggleTeamFold = (teamId) => {
-    setExpandedTeams((prev) => ({ ...prev, [teamId]: !prev[teamId] }));
-  };
+  const toggleSelectionFold = (selId) => setExpandedSelections((prev) => ({ ...prev, [selId]: !prev[selId] }));
+  const toggleTeamFold = (teamId) => setExpandedTeams((prev) => ({ ...prev, [teamId]: !prev[teamId] }));
 
   const getRolePointsForPlayer = (playerId, roleId) => {
     if (!roleId) return null;
@@ -878,33 +938,32 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
     return baseSum + linkedBonus;
   };
 
-  const handleDropOnSlot = async (teamId, targetPos) => {
+  const handleDropOnSlot = (teamId, targetPos) => {
     setDragOverSlot(null);
-    if (!dragInfo || dragInfo.teamId !== teamId || dragInfo.fromPos === targetPos) {
+    if (isBusy || !dragInfo || dragInfo.teamId !== teamId || dragInfo.fromPos === targetPos) {
       setDragInfo(null);
       return;
     }
-
-    const res = await fetch(API_URL + '/api/teams/' + teamId + '/move-player', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        teamPlayerId: dragInfo.teamPlayerId,
-        targetPosition: targetPos,
-      }),
-    });
-
+    const { teamPlayerId } = dragInfo;
     setDragInfo(null);
-    if (!res.ok) {
-      const errMsg = await res.text();
-      alert(errMsg || 'Cannot move player to this position.');
-      return;
-    }
 
-    await onRefresh();
+    runAction(`move-${teamPlayerId}`, async () => {
+      const res = await fetch(API_URL + '/api/teams/' + teamId + '/move-player', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ teamPlayerId, targetPosition: targetPos }),
+      });
+      if (!res.ok) {
+        showPopup((await res.text()) || 'Cannot move player to this position.', 'Position Not Allowed', 'error');
+        return;
+      }
+
+      await onRefresh();
+    });
   };
 
   const openSelectionRatingPopup = (tp) => {
+    if (isBusy) return;
     const player = players.find((p) => p.id === tp.playerId);
     if (!player) return;
 
@@ -927,99 +986,101 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
       }
     }
 
-    setRatingModal({
-      tp,
-      player,
-      visibleRoles,
-      perf: tp.performance ?? 0,
-      scores: initialScores,
-    });
+    setRatingModal({ tp, player, visibleRoles, perf: tp.performance ?? 0, scores: initialScores });
   };
 
-  const saveSelectionRatingPopup = async (e) => {
+  const saveSelectionRatingPopup = (e) => {
     e.preventDefault();
     if (!ratingModal) return;
-
-    const ratingsPayload = Object.entries(ratingModal.scores).map(([attrId, score]) => ({
-      attributeId: Number(attrId),
-      score: Number(score) || 0,
-    }));
-
-    await fetch(API_URL + '/api/team-players/' + ratingModal.tp.teamPlayerId + '/selection-ratings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        performance: Number(ratingModal.perf) || 0,
-        ratings: ratingsPayload,
-      }),
+    runAction('save-sel-ratings', async () => {
+      const ratingsPayload = Object.entries(ratingModal.scores).map(([attrId, score]) => ({
+        attributeId: Number(attrId),
+        score: Number(score) || 0,
+      }));
+      await fetch(API_URL + '/api/team-players/' + ratingModal.tp.teamPlayerId + '/selection-ratings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ performance: Number(ratingModal.perf) || 0, ratings: ratingsPayload }),
+      });
+      setRatingModal(null);
+      await onRefresh();
     });
-
-    setRatingModal(null);
-    await onRefresh();
   };
 
-  const createSelection = async (e) => {
+  const createSelection = (e) => {
     e.preventDefault();
     if (!selectionName.trim()) return;
-    await fetch(API_URL + '/api/selections', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: selectionName }),
+    runAction('create-sel', async () => {
+      await fetch(API_URL + '/api/selections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: selectionName }),
+      });
+      setSelectionName('');
+      await onRefresh();
     });
-    setSelectionName('');
-    onRefresh();
   };
 
-  const toggleActive = async (sel) => {
+  const toggleActive = (sel) => runAction(`toggle-sel-${sel.id}`, async () => {
     await fetch(API_URL + '/api/selections/' + sel.id + '/status', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ isActive: !sel.isActive }),
     });
-    onRefresh();
+    await onRefresh();
+  });
+
+const deleteSelection = (selectionId) => {
+    showConfirm('Delete this selection and all its teams?', () => {
+      runAction(`del-sel-${selectionId}`, async () => {
+        await fetch(API_URL + '/api/selections/' + selectionId, { method: 'DELETE' });
+        await onRefresh();
+      });
+    }, 'Delete Selection');
   };
 
-  const deleteSelection = async (selectionId) => {
-    if (!window.confirm('Delete this selection and all its teams?')) return;
-    await fetch(API_URL + '/api/selections/' + selectionId, { method: 'DELETE' });
-    onRefresh();
-  };
-
-  const submitCopySelection = async (e) => {
+  const submitCopySelection = (e) => {
     e.preventDefault();
     if (!copyModalSel || !copyName.trim()) return;
-    await fetch(API_URL + '/api/selections/' + copyModalSel.id + '/copy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: copyName.trim() }),
+    runAction('copy-sel', async () => {
+      await fetch(API_URL + '/api/selections/' + copyModalSel.id + '/copy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: copyName.trim() }),
+      });
+      setCopyModalSel(null);
+      setCopyName('');
+      await onRefresh();
     });
-    setCopyModalSel(null);
-    setCopyName('');
-    onRefresh();
   };
 
-  const addTeam = async (selectionId) => {
+  const addTeam = (selectionId) => {
     const name = (teamNameBySelection[selectionId] || '').trim();
     if (!name) return;
-    await fetch(API_URL + '/api/selections/' + selectionId + '/teams', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
+    runAction(`add-team-${selectionId}`, async () => {
+      await fetch(API_URL + '/api/selections/' + selectionId + '/teams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      setTeamNameBySelection({ ...teamNameBySelection, [selectionId]: '' });
+      await onRefresh();
     });
-    setTeamNameBySelection({ ...teamNameBySelection, [selectionId]: '' });
-    onRefresh();
   };
 
-  const deleteTeam = async (teamId) => {
-    if (!window.confirm('Delete this team?')) return;
-    await fetch(API_URL + '/api/teams/' + teamId, { method: 'DELETE' });
-    onRefresh();
+const deleteTeam = (teamId) => {
+    showConfirm('Delete this team?', () => {
+      runAction(`del-team-${teamId}`, async () => {
+        await fetch(API_URL + '/api/teams/' + teamId, { method: 'DELETE' });
+        await onRefresh();
+      });
+    }, 'Delete Team');
   };
 
-  const removePlayerFromTeam = async (teamPlayerId) => {
+  const removePlayerFromTeam = (teamPlayerId) => runAction(`rem-tp-${teamPlayerId}`, async () => {
     await fetch(API_URL + '/api/team-players/' + teamPlayerId, { method: 'DELETE' });
-    onRefresh();
-  };
+    await onRefresh();
+  });
 
   const slots = Array.from({ length: 11 }, (_, i) => i + 1);
   return (
@@ -1028,7 +1089,9 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
         <h2 style={{ marginTop: 0 }}>Create New Selection</h2>
         <form onSubmit={createSelection} style={{ display: 'flex', gap: 8 }}>
           <input value={selectionName} onChange={(e) => setSelectionName(e.target.value)} placeholder="Selection name..." style={inputStyle} />
-          <button type="submit" style={primaryBtnStyle}>Create Selection</button>
+          <button type="submit" disabled={isBusy} style={primaryBtnStyle}>
+            {activeAction === 'create-sel' ? 'Creating...' : 'Create Selection'}
+          </button>
         </form>
       </section>
 
@@ -1040,11 +1103,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
             <div key={sel.id} style={{ ...cardStyle, opacity: sel.isActive ? 1 : 0.72 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => toggleSelectionFold(sel.id)}
-                    style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontSize: '1.15rem', fontWeight: 700, color: '#111827' }}
-                  >
+                  <button type="button" onClick={() => toggleSelectionFold(sel.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontSize: '1.15rem', fontWeight: 700, color: '#111827' }}>
                     <span>{isSelOpen ? '▾' : '▸'}</span>
                     <span>{sel.name}</span>
                   </button>
@@ -1054,16 +1113,22 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
                   <span style={{ fontSize: '0.82rem', color: '#6b7280' }}>({sel.teams.length} teams)</span>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <button onClick={() => { setCopyModalSel(sel); setCopyName(sel.name + ' (Copy)'); }} style={secondaryBtnStyle}>Copy</button>
-                  <button onClick={() => toggleActive(sel)} style={secondaryBtnStyle}>{sel.isActive ? 'Mark Inactive' : 'Mark Active'}</button>
-                  <button onClick={() => deleteSelection(sel.id)} style={dangerBtnStyle}>Delete Selection</button>
+                  <button disabled={isBusy} onClick={() => { setCopyModalSel(sel); setCopyName(sel.name + ' (Copy)'); }} style={secondaryBtnStyle}>Copy</button>
+                  <button disabled={isBusy} onClick={() => toggleActive(sel)} style={secondaryBtnStyle}>
+                    {activeAction === `toggle-sel-${sel.id}` ? 'Updating...' : (sel.isActive ? 'Mark Inactive' : 'Mark Active')}
+                  </button>
+                  <button disabled={isBusy} onClick={() => deleteSelection(sel.id)} style={dangerBtnStyle}>
+                    {activeAction === `del-sel-${sel.id}` ? 'Deleting...' : 'Delete Selection'}
+                  </button>
                 </div>
               </div>
               {isSelOpen && (
                 <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #e5e7eb' }}>
                   <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
                     <input value={teamNameBySelection[sel.id] || ''} onChange={(e) => setTeamNameBySelection({ ...teamNameBySelection, [sel.id]: e.target.value })} placeholder="New team name..." style={inputStyle} />
-                    <button onClick={() => addTeam(sel.id)} style={secondaryBtnStyle}>+ Add Team</button>
+                    <button disabled={isBusy} onClick={() => addTeam(sel.id)} style={secondaryBtnStyle}>
+                      {activeAction === `add-team-${sel.id}` ? 'Adding...' : '+ Add Team'}
+                    </button>
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12, alignItems: 'start' }}>
@@ -1072,15 +1137,13 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
                       return (
                         <div key={team.id} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                            <button
-                              type="button"
-                              onClick={() => toggleTeamFold(team.id)}
-                              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.98rem', color: '#111827' }}
-                            >
+                            <button type="button" onClick={() => toggleTeamFold(team.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.98rem', color: '#111827' }}>
                               <span>{isTeamOpen ? '▾' : '▸'}</span>
                               <span>{team.name} ({team.players.length}/11)</span>
                             </button>
-                            <button onClick={() => deleteTeam(team.id)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Delete Team</button>
+                            <button disabled={isBusy} onClick={() => deleteTeam(team.id)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>
+                              {activeAction === `del-team-${team.id}` ? 'Deleting...' : 'Delete Team'}
+                            </button>
                           </div>
 
                           {isTeamOpen && (
@@ -1097,39 +1160,23 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
 
                                   if (!tp) {
                                     return (
-                                      <div
-                                        key={pos}
-                                        onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
-                                        onDragLeave={() => setDragOverSlot(null)}
-                                        onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
-                                        style={{ display: 'flex', alignItems: 'center', gap: 8, background: isOver ? '#eff6ff' : '#fff', padding: '7px 10px', borderRadius: 6, border: isOver ? '2px dashed #2563eb' : '1px dashed #cbd5e1', color: '#94a3b8', fontSize: '0.88rem' }}
-                                      >
+                                      <div key={pos} onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }} onDragLeave={() => setDragOverSlot(null)} onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }} style={{ display: 'flex', alignItems: 'center', gap: 8, background: isOver ? '#eff6ff' : '#fff', padding: '7px 10px', borderRadius: 6, border: isOver ? '2px dashed #2563eb' : '1px dashed #cbd5e1', color: '#94a3b8', fontSize: '0.88rem' }}>
                                         <strong style={{ minWidth: 26 }}>#{pos}</strong>
                                         <span>— Empty Slot —</span>
                                       </div>
                                     );
                                   }
-
                                   const battingRolePts = getRolePointsForPlayer(tp.playerId, tp.battingRoleId);
                                   const selectedRolePts = getRolePointsForPlayer(tp.playerId, tp.roleId);
                                   const showDistinctSelectedRole = tp.roleId && tp.roleId !== tp.battingRoleId;
 
                                   return (
-                                    <div
-                                      key={pos}
-                                      draggable
-                                      onDragStart={() => setDragInfo({ teamId: team.id, teamPlayerId: tp.teamPlayerId, fromPos: pos })}
-                                      onDragEnd={() => { setDragInfo(null); setDragOverSlot(null); }}
-                                      onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
-                                      onDragLeave={() => setDragOverSlot(null)}
-                                      onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
-                                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: isOver ? '#eff6ff' : '#fff', padding: '7px 10px', borderRadius: 6, border: isOver ? '2px solid #2563eb' : '1px solid #e2e8f0', cursor: 'grab' }}
-                                    >
+                                    <div key={pos} draggable={!isBusy} onDragStart={() => setDragInfo({ teamId: team.id, teamPlayerId: tp.teamPlayerId, fromPos: pos })} onDragEnd={() => { setDragInfo(null); setDragOverSlot(null); }} onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }} onDragLeave={() => setDragOverSlot(null)} onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: isOver ? '#eff6ff' : '#fff', padding: '7px 10px', borderRadius: 6, border: isOver ? '2px solid #2563eb' : '1px solid #e2e8f0', cursor: isBusy ? 'not-allowed' : 'grab' }}>
                                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                                         <strong style={{ minWidth: 26, color: '#1e3a8a' }}>⋮⋮ #{pos}</strong>
                                         <div>
                                           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                                            <button type="button" onClick={() => openSelectionRatingPopup(tp)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+                                            <button type="button" disabled={isBusy} onClick={() => openSelectionRatingPopup(tp)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
                                               {tp.playerName}
                                             </button>
                                             {tp.battingRoleName && (
@@ -1156,7 +1203,9 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
                                           </div>
                                         </div>
                                       </div>
-                                      <button onClick={() => removePlayerFromTeam(tp.teamPlayerId)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Remove</button>
+                                      <button disabled={isBusy} onClick={() => removePlayerFromTeam(tp.teamPlayerId)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>
+                                        {activeAction === `rem-tp-${tp.teamPlayerId}` ? 'Removing...' : 'Remove'}
+                                      </button>
                                     </div>
                                   );
                                 })}
@@ -1180,14 +1229,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
             <form onSubmit={saveSelectionRatingPopup}>
               <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: 10, marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <label style={{ fontWeight: 700, color: '#166534' }}>Performance (0–10):</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="10"
-                  value={ratingModal.perf}
-                  onChange={(e) => setRatingModal({ ...ratingModal, perf: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })}
-                  style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #86efac' }}
-                />
+                <input type="number" min="0" max="10" value={ratingModal.perf} onChange={(e) => setRatingModal({ ...ratingModal, perf: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })} style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #86efac' }} />
               </div>
 
               {ratingModal.visibleRoles.length === 0 ? (
@@ -1201,20 +1243,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
                         {pr.attributes.map((attr) => (
                           <div key={attr.attributeId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                             <span>{attr.attributeName}</span>
-                            <input
-                              type="number"
-                              min="0"
-                              max="10"
-                              value={ratingModal.scores[attr.attributeId] ?? 0}
-                              onChange={(e) => {
-                                const val = Math.max(0, Math.min(10, Number(e.target.value) || 0));
-                                setRatingModal({
-                                  ...ratingModal,
-                                  scores: { ...ratingModal.scores, [attr.attributeId]: val },
-                                });
-                              }}
-                              style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #cbd5e1' }}
-                            />
+                            <input type="number" min="0" max="10" value={ratingModal.scores[attr.attributeId] ?? 0} onChange={(e) => { const val = Math.max(0, Math.min(10, Number(e.target.value) || 0)); setRatingModal({ ...ratingModal, scores: { ...ratingModal.scores, [attr.attributeId]: val } }); }} style={{ width: 64, padding: 4, textAlign: 'center', borderRadius: 6, border: '1px solid #cbd5e1' }} />
                           </div>
                         ))}
                       </div>
@@ -1224,8 +1253,10 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
               )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" onClick={() => setRatingModal(null)} style={secondaryBtnStyle}>Cancel</button>
-                <button type="submit" style={primaryBtnStyle}>Save Selection Ratings</button>
+                <button type="button" disabled={isBusy} onClick={() => setRatingModal(null)} style={secondaryBtnStyle}>Cancel</button>
+                <button type="submit" disabled={isBusy} style={primaryBtnStyle}>
+                  {activeAction === 'save-sel-ratings' ? 'Saving...' : 'Save Selection Ratings'}
+                </button>
               </div>
             </form>
           </div>
@@ -1240,8 +1271,10 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
               <label style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>New Selection Name</label>
               <input autoFocus value={copyName} onChange={(e) => setCopyName(e.target.value)} style={{ ...inputStyle, marginBottom: 14 }} />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" onClick={() => setCopyModalSel(null)} style={secondaryBtnStyle}>Cancel</button>
-                <button type="submit" disabled={!copyName.trim()} style={primaryBtnStyle}>Create Copy</button>
+                <button type="button" disabled={isBusy} onClick={() => setCopyModalSel(null)} style={secondaryBtnStyle}>Cancel</button>
+                <button type="submit" disabled={isBusy || !copyName.trim()} style={primaryBtnStyle}>
+                  {activeAction === 'copy-sel' ? 'Copying...' : 'Create Copy'}
+                </button>
               </div>
             </form>
           </div>
@@ -1250,6 +1283,10 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
     </div>
   );
 }
+
+const styleTag = document.getElementById('disabled-btn-style') || Object.assign(document.createElement('style'), { id: 'disabled-btn-style' });
+styleTag.textContent = 'button:disabled { opacity: 0.55 !important; cursor: not-allowed !important; }';
+document.head.appendChild(styleTag);
 
 const cardStyle = { border: '1px solid #d1d5db', borderRadius: 10, padding: 16, marginBottom: 16, background: '#fff' };
 const inputStyle = { flex: 1, width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 6, border: '1px solid #9ca3af' };
