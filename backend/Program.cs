@@ -101,6 +101,8 @@ using (var scope = app.Services.CreateScope())
     "RoleAttributeId" INT NOT NULL REFERENCES "RoleAttributes"("Id") ON DELETE CASCADE,
     "Score" INT NOT NULL DEFAULT 0,
     UNIQUE ("TeamPlayerId", "RoleAttributeId"));
+    ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "DisplayOrder" INT NOT NULL DEFAULT 0;
+
 
     """);
     
@@ -118,7 +120,8 @@ app.MapGet("/api/roles", async (AppDbContext db) =>
         .Include(r => r.Attributes)
         .Include(r => r.LinkedRoles)
             .ThenInclude(rl => rl.TargetRole)
-        .OrderBy(r => r.Id)
+        .OrderBy(r => r.DisplayOrder)
+        .ThenBy(r => r.Id)
         .Select(r => new
         {
             r.Id,
@@ -127,6 +130,7 @@ app.MapGet("/api/roles", async (AppDbContext db) =>
             r.MinPosition,
             r.MaxPosition,
             r.HiddenFromSelection,
+            r.DisplayOrder,
             Attributes = r.Attributes.Select(a => new { a.Id, a.Name }).ToList(),
             LinkedRoles = r.LinkedRoles.Select(rl => new
             {
@@ -152,6 +156,17 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
         var rawMax = Math.Clamp(dto.MaxPosition ?? 11, 1, 11);
         minPos = Math.Min(rawMin, rawMax);
         maxPos = Math.Max(rawMin, rawMax);
+
+        var overlapping = await db.Roles
+            .Where(r => r.IsBattingRole && r.MinPosition != null && r.MaxPosition != null)
+            .FirstOrDefaultAsync(r => r.MinPosition <= maxPos && r.MaxPosition >= minPos);
+
+        if (overlapping is not null)
+        {
+            return Results.BadRequest(
+                $"Position range {minPos}–{maxPos} overlaps with existing Batting Role '{overlapping.Name}' ({overlapping.MinPosition}–{overlapping.MaxPosition})."
+            );
+        }
     }
 
     var role = new Role
@@ -161,6 +176,7 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
         MinPosition = minPos,
         MaxPosition = maxPos,
         HiddenFromSelection = dto.HiddenFromSelection,
+        DisplayOrder = dto.DisplayOrder,
         Attributes = dto.Attributes
             .Where(a => !string.IsNullOrWhiteSpace(a))
             .Select(a => new RoleAttribute { Name = a.Trim() })
@@ -170,6 +186,15 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
     db.Roles.Add(role);
     await db.SaveChangesAsync();
     return Results.Created("/api/roles/" + role.Id, new { role.Id, role.Name });
+});
+
+app.MapPut("/api/roles/{id:int}/order", async (int id, UpdateRoleOrderDto dto, AppDbContext db) =>
+{
+    var role = await db.Roles.FindAsync(id);
+    if (role is null) return Results.NotFound();
+    role.DisplayOrder = dto.DisplayOrder;
+    await db.SaveChangesAsync();
+    return Results.NoContent();
 });
 
 app.MapPost("/api/roles/{id:int}/links", async (int id, AddRoleLinkDto dto, AppDbContext db) =>
@@ -260,26 +285,30 @@ app.MapGet("/api/players", async (AppDbContext db) =>
             }).ToList()
         }).ToList(),
 
-        Roles = p.PlayerRoles.Select(pr => new
-        {
-            PlayerRoleId = pr.Id,
-            pr.RoleId,
-            RoleName = pr.Role.Name,
-            Attributes = pr.Role.Attributes.Select(attr => new
+            Roles = p.PlayerRoles
+            .OrderBy(pr => pr.Role.DisplayOrder)
+            .ThenBy(pr => pr.Role.Id)
+            .Select(pr => new
             {
-                AttributeId = attr.Id,
-                AttributeName = attr.Name,
-                Score = pr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == attr.Id)?.Score ?? 5
-            }).ToList(),
-            History = pr.Snapshots
-                .OrderByDescending(s => s.ChangedAt)
-                .Select(s => new
+                PlayerRoleId = pr.Id,
+                pr.RoleId,
+                RoleName = pr.Role.Name,
+                DisplayOrder = pr.Role.DisplayOrder,
+                Attributes = pr.Role.Attributes.Select(attr => new
                 {
-                    s.Id,
-                    s.ChangedAt,
-                    Items = s.Items.Select(i => new { i.AttributeName, i.Score }).ToList()
-                }).ToList()
-        }).ToList()
+                    AttributeId = attr.Id,
+                    AttributeName = attr.Name,
+                    Score = pr.Ratings.FirstOrDefault(rt => rt.RoleAttributeId == attr.Id)?.Score ?? 0
+                }).ToList(),
+                History = pr.Snapshots
+                    .OrderByDescending(s => s.ChangedAt)
+                    .Select(s => new
+                    {
+                        s.Id,
+                        s.ChangedAt,
+                        Items = s.Items.Select(i => new { i.AttributeName, i.Score }).ToList()
+                    }).ToList()
+            }).ToList()
     }).ToList();
 
     return Results.Ok(result);
@@ -312,7 +341,7 @@ app.MapPost("/api/players/{playerId:int}/roles", async (int playerId, AssignPlay
         Ratings = role.Attributes.Select(attr =>
         {
             var incoming = dto.Ratings?.FirstOrDefault(r => r.AttributeId == attr.Id);
-            var clampedScore = Math.Clamp(incoming?.Score ?? 5, 1, 10);
+            var clampedScore = Math.Clamp(incoming?.Score ?? 0, 0, 10);
             return new PlayerAttributeRating
             {
                 RoleAttributeId = attr.Id,
@@ -470,7 +499,7 @@ app.MapPut("/api/team-players/{teamPlayerId:int}/selection-ratings", async (int 
 
     foreach (var item in dto.Ratings)
     {
-        var score = Math.Clamp(item.Score, 0, 10);
+        var score = Math.Clamp(0, 0, 10);
         var existing = tp.SelectionRatings.FirstOrDefault(sr => sr.RoleAttributeId == item.AttributeId);
         if (existing is not null)
         {
@@ -793,7 +822,7 @@ app.MapPut("/api/teams/{teamId:int}/move-player", async (int teamId, MoveTeamPla
                 Ratings = chosenRole.Attributes.Select(attr => new PlayerAttributeRating
                 {
                     RoleAttributeId = attr.Id,
-                    Score = 5
+                    Score = 0
                 }).ToList()
             };
             tp.Player.PlayerRoles.Add(newPr);
@@ -914,6 +943,7 @@ public class Role
     public int? MinPosition { get; set; }
     public int? MaxPosition { get; set; }
     public bool HiddenFromSelection { get; set; }
+    public int DisplayOrder { get; set; }
     public List<RoleAttribute> Attributes { get; set; } = [];
     public List<RoleLink> LinkedRoles { get; set; } = [];
 }
@@ -1030,7 +1060,7 @@ public class SelectionPlayerRating
     public int Score { get; set; }
 }
 
-public record CreateRoleDto(string Name, List<string> Attributes, bool IsBattingRole = false, int? MinPosition = null, int? MaxPosition = null, bool HiddenFromSelection = false);
+public record CreateRoleDto(string Name, List<string> Attributes, bool IsBattingRole = false, int? MinPosition = null, int? MaxPosition = null, bool HiddenFromSelection = false, int DisplayOrder = 0);
 public record SaveSelectionPlayerRatingsDto(int Performance, List<AttributeScoreDto> Ratings);
 
 public record AssignTeamPlayerDto(int PlayerId, int? RoleId, int? ReplaceTeamPlayerId = null);
@@ -1074,4 +1104,5 @@ public DbSet<Selection> Selections => Set<Selection>();
 public record AddRoleLinkDto(int TargetRoleId);
 public record CopySelectionDto(string Name);
 public record MoveTeamPlayerDto(int TeamPlayerId, int TargetPosition);
+public record UpdateRoleOrderDto(int DisplayOrder);
 

@@ -85,8 +85,10 @@ export default function App() {
     </div>
   );
 }
+
 function RolesScreen({ roles, onRefresh }) {
   const [roleName, setRoleName] = useState('');
+  const [displayOrder, setDisplayOrder] = useState(0);
   const [isBattingRole, setIsBattingRole] = useState(false);
   const [minPosition, setMinPosition] = useState(1);
   const [maxPosition, setMaxPosition] = useState(11);
@@ -95,6 +97,7 @@ function RolesScreen({ roles, onRefresh }) {
   const [draftAttrs, setDraftAttrs] = useState([]);
   const [extraAttrByRole, setExtraAttrByRole] = useState({});
   const [selectedLinkByRole, setSelectedLinkByRole] = useState({});
+  const [orderDraftByRole, setOrderDraftByRole] = useState({});
 
   const addDraftAttr = () => {
     const trimmed = attrInput.trim();
@@ -106,7 +109,7 @@ function RolesScreen({ roles, onRefresh }) {
   const createRole = async (e) => {
     e.preventDefault();
     if (!roleName.trim()) return;
-    await fetch(API_URL + '/api/roles', {
+    const res = await fetch(API_URL + '/api/roles', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -116,14 +119,30 @@ function RolesScreen({ roles, onRefresh }) {
         minPosition: isBattingRole ? Number(minPosition) : null,
         maxPosition: isBattingRole ? Number(maxPosition) : null,
         hiddenFromSelection,
+        displayOrder: Number(displayOrder) || 0,
       }),
     });
+    if (!res.ok) {
+      alert(await res.text());
+      return;
+    }
     setRoleName('');
+    setDisplayOrder(0);
     setIsBattingRole(false);
     setMinPosition(1);
     setMaxPosition(11);
     setHiddenFromSelection(false);
     setDraftAttrs([]);
+    onRefresh();
+  };
+
+  const updateRoleOrder = async (role) => {
+    const newOrder = Number(orderDraftByRole[role.id] ?? role.displayOrder ?? 0);
+    await fetch(API_URL + '/api/roles/' + role.id + '/order', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayOrder: newOrder }),
+    });
     onRefresh();
   };
 
@@ -160,21 +179,26 @@ function RolesScreen({ roles, onRefresh }) {
     await fetch(API_URL + '/api/roles/' + roleId, { method: 'DELETE' });
     onRefresh();
   };
-
   return (
     <div>
       <section style={cardStyle}>
         <h2 style={{ marginTop: 0 }}>Create New Role</h2>
         <form onSubmit={createRole}>
-          <div style={{ marginBottom: 12 }}>
-            <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Role Name</label>
-            <input value={roleName} onChange={(e) => setRoleName(e.target.value)} placeholder="e.g., Opener, Finisher, Bowler" style={inputStyle} />
+          <div style={{ display: 'flex', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Role Name</label>
+              <input value={roleName} onChange={(e) => setRoleName(e.target.value)} placeholder="e.g., Opener, Finisher, Bowler" style={inputStyle} />
+            </div>
+            <div style={{ width: 140 }}>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Display Order</label>
+              <input type="number" value={displayOrder} onChange={(e) => setDisplayOrder(Number(e.target.value) || 0)} style={inputStyle} />
+            </div>
           </div>
 
           <div style={{ marginBottom: 12, padding: 10, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', display: 'grid', gap: 10 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, cursor: 'pointer' }}>
               <input type="checkbox" checked={isBattingRole} onChange={(e) => setIsBattingRole(e.target.checked)} />
-              Is Batting Role (position range 1–11)
+              Is Batting Role (position range 1–11, non-overlapping)
             </label>
 
             {isBattingRole && (
@@ -216,7 +240,6 @@ function RolesScreen({ roles, onRefresh }) {
           <button type="submit" style={primaryBtnStyle}>Save Role</button>
         </form>
       </section>
-
       <h3>Existing Roles ({roles.length})</h3>
       <div style={{ display: 'grid', gap: 12 }}>
         {roles.map((role) => {
@@ -228,18 +251,26 @@ function RolesScreen({ roles, onRefresh }) {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: '1.1rem' }}>{role.name}</strong>
+                  <span style={{ ...chipStyle, background: '#e2e8f0', color: '#334155' }}>Order: {role.displayOrder ?? 0}</span>
                   {role.isBattingRole && (
                     <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e' }}>
                       Batting Role (Pos {role.minPosition}–{role.maxPosition})
                     </span>
                   )}
                   {role.hiddenFromSelection && (
-                    <span style={{ ...chipStyle, background: '#f3f4f6', color: '#4b5563' }}>
-                      Hidden from Selection
-                    </span>
+                    <span style={{ ...chipStyle, background: '#f3f4f6', color: '#4b5563' }}>Hidden from Selection</span>
                   )}
                 </div>
-                <button onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>Delete Role</button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    type="number"
+                    value={orderDraftByRole[role.id] ?? role.displayOrder ?? 0}
+                    onChange={(e) => setOrderDraftByRole({ ...orderDraftByRole, [role.id]: e.target.value })}
+                    style={{ width: 64, padding: '4px 6px', borderRadius: 6, border: '1px solid #9ca3af', textAlign: 'center' }}
+                  />
+                  <button type="button" onClick={() => updateRoleOrder(role)} style={secondaryBtnStyle}>Set Order</button>
+                  <button onClick={() => deleteRole(role.id)} style={dangerBtnStyle}>Delete Role</button>
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0' }}>
@@ -277,6 +308,8 @@ function RolesScreen({ roles, onRefresh }) {
     </div>
   );
 }
+
+
 function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefresh }) {
   const [playerName, setPlayerName] = useState('');
   const [selectedRoleByPlayer, setSelectedRoleByPlayer] = useState({});
@@ -312,7 +345,7 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
   const getScoreValue = (pr, attr) => draftScores[pr.playerRoleId]?.[attr.attributeId] ?? attr.score;
 
   const handleScoreChange = (playerRoleId, attributeId, value) => {
-    const num = Math.max(1, Math.min(10, Number(value) || 1));
+    const num = Math.max(0, Math.min(10, Number(value) || 0));
     setDraftScores((prev) => ({
       ...prev,
       [playerRoleId]: { ...(prev[playerRoleId] || {}), [attributeId]: num },
@@ -847,10 +880,16 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
     const player = players.find((p) => p.id === tp.playerId);
     if (!player) return;
 
-    const visibleRoles = player.roles.filter((pr) => {
-      const roleMeta = roles.find((r) => r.id === pr.roleId);
-      return roleMeta && !roleMeta.hiddenFromSelection;
-    });
+    const visibleRoles = player.roles
+      .filter((pr) => {
+        const roleMeta = roles.find((r) => r.id === pr.roleId);
+        return roleMeta && !roleMeta.hiddenFromSelection;
+      })
+      .sort((a, b) => {
+        const orderA = roles.find((r) => r.id === a.roleId)?.displayOrder ?? 0;
+        const orderB = roles.find((r) => r.id === b.roleId)?.displayOrder ?? 0;
+        return orderA - orderB || a.roleId - b.roleId;
+      });
 
     const initialScores = {};
     for (const pr of visibleRoles) {
