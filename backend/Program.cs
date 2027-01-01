@@ -94,7 +94,13 @@ using (var scope = app.Services.CreateScope())
         ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "MaxPosition" INT NULL;
         ALTER TABLE "TeamPlayers" ADD COLUMN IF NOT EXISTS "Position" INT NULL;
         ALTER TABLE "TeamPlayers" ALTER COLUMN "Performance" SET DEFAULT 0;
-        ALTER TABLE "TeamPlayers" ADD COLUMN IF NOT EXISTS "BattingRoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;
+        ALTER TABLE "TeamPlayers" ADD COLUMN IF NOT EXISTS "BattingRoleId" INT NULL REFERENCES "Roles"("Id") ON DELETE SET NULL;ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "HiddenFromSelection" BOOLEAN NOT NULL DEFAULT FALSE;
+        CREATE TABLE IF NOT EXISTS "SelectionPlayerRatings" (
+    "Id" SERIAL PRIMARY KEY,
+    "TeamPlayerId" INT NOT NULL REFERENCES "TeamPlayers"("Id") ON DELETE CASCADE,
+    "RoleAttributeId" INT NOT NULL REFERENCES "RoleAttributes"("Id") ON DELETE CASCADE,
+    "Score" INT NOT NULL DEFAULT 0,
+    UNIQUE ("TeamPlayerId", "RoleAttributeId"));
 
     """);
     
@@ -120,6 +126,7 @@ app.MapGet("/api/roles", async (AppDbContext db) =>
             r.IsBattingRole,
             r.MinPosition,
             r.MaxPosition,
+            r.HiddenFromSelection,
             Attributes = r.Attributes.Select(a => new { a.Id, a.Name }).ToList(),
             LinkedRoles = r.LinkedRoles.Select(rl => new
             {
@@ -153,6 +160,7 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
         IsBattingRole = dto.IsBattingRole,
         MinPosition = minPos,
         MaxPosition = maxPos,
+        HiddenFromSelection = dto.HiddenFromSelection,
         Attributes = dto.Attributes
             .Where(a => !string.IsNullOrWhiteSpace(a))
             .Select(a => new RoleAttribute { Name = a.Trim() })
@@ -163,7 +171,6 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
     await db.SaveChangesAsync();
     return Results.Created("/api/roles/" + role.Id, new { role.Id, role.Name });
 });
-
 
 app.MapPost("/api/roles/{id:int}/links", async (int id, AddRoleLinkDto dto, AppDbContext db) =>
 {
@@ -228,6 +235,8 @@ app.MapGet("/api/players", async (AppDbContext db) =>
         .Include(p => p.TeamAssignments)
             .ThenInclude(tp => tp.Team)
                 .ThenInclude(t => t.Selection)
+        .Include(p => p.TeamAssignments)
+            .ThenInclude(tp => tp.SelectionRatings)
         .OrderBy(p => p.Id)
         .ToListAsync();
 
@@ -243,8 +252,14 @@ app.MapGet("/api/players", async (AppDbContext db) =>
             SelectionId = tp.Team.SelectionId,
             SelectionName = tp.Team.Selection.Name,
             SelectionIsActive = tp.Team.Selection.IsActive,
-            tp.Performance
+            tp.Performance,
+            SelectionRatings = tp.SelectionRatings.Select(sr => new
+            {
+                sr.RoleAttributeId,
+                sr.Score
+            }).ToList()
         }).ToList(),
+
         Roles = p.PlayerRoles.Select(pr => new
         {
             PlayerRoleId = pr.Id,
@@ -325,6 +340,9 @@ app.MapGet("/api/selections", async (AppDbContext db) =>
         .Include(s => s.Teams)
             .ThenInclude(t => t.TeamPlayers)
                 .ThenInclude(tp => tp.BattingRole)
+        .Include(s => s.Teams)
+            .ThenInclude(t => t.TeamPlayers)
+                .ThenInclude(tp => tp.SelectionRatings)
         .OrderByDescending(s => s.IsActive)
         .ThenBy(s => s.Id)
         .ToListAsync();
@@ -351,7 +369,12 @@ app.MapGet("/api/selections", async (AppDbContext db) =>
                     tp.RoleId,
                     RoleName = tp.Role != null ? tp.Role.Name : null,
                     tp.Position,
-                    tp.Performance
+                    tp.Performance,
+                    SelectionRatings = tp.SelectionRatings.Select(sr => new
+                    {
+                        sr.RoleAttributeId,
+                        sr.Score
+                    }).ToList()
                 }).ToList()
         }).ToList()
     }).ToList();
@@ -433,6 +456,38 @@ app.MapPost("/api/selections/{selectionId:int}/teams", async (int selectionId, C
     db.SelectionTeams.Add(team);
     await db.SaveChangesAsync();
     return Results.Created("/api/teams/" + team.Id, new { team.Id, team.Name });
+});
+
+app.MapPut("/api/team-players/{teamPlayerId:int}/selection-ratings", async (int teamPlayerId, SaveSelectionPlayerRatingsDto dto, AppDbContext db) =>
+{
+    var tp = await db.TeamPlayers
+        .Include(x => x.SelectionRatings)
+        .FirstOrDefaultAsync(x => x.Id == teamPlayerId);
+
+    if (tp is null) return Results.NotFound();
+
+    tp.Performance = Math.Clamp(dto.Performance, 0, 10);
+
+    foreach (var item in dto.Ratings)
+    {
+        var score = Math.Clamp(item.Score, 0, 10);
+        var existing = tp.SelectionRatings.FirstOrDefault(sr => sr.RoleAttributeId == item.AttributeId);
+        if (existing is not null)
+        {
+            existing.Score = score;
+        }
+        else
+        {
+            tp.SelectionRatings.Add(new SelectionPlayerRating
+            {
+                RoleAttributeId = item.AttributeId,
+                Score = score
+            });
+        }
+    }
+
+    await db.SaveChangesAsync();
+    return Results.NoContent();
 });
 
 app.MapDelete("/api/teams/{teamId:int}", async (int teamId, AppDbContext db) =>
@@ -734,6 +789,7 @@ public class Role
     public bool IsBattingRole { get; set; }
     public int? MinPosition { get; set; }
     public int? MaxPosition { get; set; }
+    public bool HiddenFromSelection { get; set; }
     public List<RoleAttribute> Attributes { get; set; } = [];
     public List<RoleLink> LinkedRoles { get; set; } = [];
 }
@@ -802,7 +858,6 @@ public class RatingSnapshotItem
     public int Score { get; set; }
 }
 
-public record CreateRoleDto(string Name, List<string> Attributes, bool IsBattingRole = false, int? MinPosition = null, int? MaxPosition = null);
 public record AddAttributeDto(string Name);
 public record CreatePlayerDto(string Name);
 public record AttributeScoreDto(int AttributeId, int Score);
@@ -838,7 +893,21 @@ public class TeamPlayer
     public Role? Role { get; set; }
     public int? Position { get; set; }
     public int Performance { get; set; } = 0;
+    public List<SelectionPlayerRating> SelectionRatings { get; set; } = [];
 }
+
+public class SelectionPlayerRating
+{
+    public int Id { get; set; }
+    public int TeamPlayerId { get; set; }
+    public TeamPlayer TeamPlayer { get; set; } = null!;
+    public int RoleAttributeId { get; set; }
+    public RoleAttribute RoleAttribute { get; set; } = null!;
+    public int Score { get; set; }
+}
+
+public record CreateRoleDto(string Name, List<string> Attributes, bool IsBattingRole = false, int? MinPosition = null, int? MaxPosition = null, bool HiddenFromSelection = false);
+public record SaveSelectionPlayerRatingsDto(int Performance, List<AttributeScoreDto> Ratings);
 
 public record AssignTeamPlayerDto(int PlayerId, int? RoleId, int? ReplaceTeamPlayerId = null);
 public record CreateSelectionDto(string Name);
@@ -859,6 +928,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 public DbSet<Selection> Selections => Set<Selection>();
     public DbSet<SelectionTeam> SelectionTeams => Set<SelectionTeam>();
     public DbSet<TeamPlayer> TeamPlayers => Set<TeamPlayer>();
+        public DbSet<SelectionPlayerRating> SelectionPlayerRatings => Set<SelectionPlayerRating>();
+
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
