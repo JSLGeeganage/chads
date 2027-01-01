@@ -309,14 +309,23 @@ function RolesScreen({ roles, onRefresh }) {
   );
 }
 
-
 function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefresh }) {
   const [playerName, setPlayerName] = useState('');
   const [selectedRoleByPlayer, setSelectedRoleByPlayer] = useState({});
   const [draftScores, setDraftScores] = useState({});
   const [openHistoryByPR, setOpenHistoryByPR] = useState({});
+  const [expandedPlayers, setExpandedPlayers] = useState({});
 
   const visiblePlayers = focusedPlayerId ? players.filter((p) => p.id === focusedPlayerId) : players;
+
+  const isPlayerExpanded = (playerId) => {
+    if (focusedPlayerId === playerId) return true;
+    return !!expandedPlayers[playerId];
+  };
+
+  const togglePlayerFold = (playerId) => {
+    setExpandedPlayers((prev) => ({ ...prev, [playerId]: !prev[playerId] }));
+  };
 
   const createPlayer = async (e) => {
     e.preventDefault();
@@ -376,7 +385,6 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     if (focusedPlayerId === id) onClearFocus();
     onRefresh();
   };
-
   return (
     <div>
       {focusedPlayerId ? (
@@ -395,80 +403,93 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
       )}
 
       <h3>Players ({visiblePlayers.length})</h3>
-      <div style={{ display: 'grid', gap: 16 }}>
+      <div style={{ display: 'grid', gap: 12 }}>
         {visiblePlayers.map((player) => {
           const assignedIds = new Set(player.roles.map((r) => r.roleId));
           const availableRoles = roles.filter((r) => !assignedIds.has(r.id));
+          const isOpen = isPlayerExpanded(player.id);
 
           return (
             <div key={player.id} style={cardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <strong style={{ fontSize: '1.2rem' }}>{player.name}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => togglePlayerFold(player.id)}
+                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontSize: '1.15rem', fontWeight: 700, color: '#111827' }}
+                >
+                  <span>{isOpen ? '▾' : '▸'}</span>
+                  <span>{player.name}</span>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 500, color: '#6b7280' }}>({player.roles.length} roles)</span>
+                </button>
                 <button onClick={() => deletePlayer(player.id)} style={dangerBtnStyle}>Delete Player</button>
               </div>
 
-              <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-                <select value={selectedRoleByPlayer[player.id] || ''} onChange={(e) => setSelectedRoleByPlayer({ ...selectedRoleByPlayer, [player.id]: e.target.value })} style={inputStyle}>
-                  <option value="">-- Select role to assign --</option>
-                  {availableRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
-                <button onClick={() => assignRole(player.id)} disabled={!selectedRoleByPlayer[player.id]} style={secondaryBtnStyle}>Assign Role</button>
-              </div>
+              {isOpen && (
+                <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #e5e7eb' }}>
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+                    <select value={selectedRoleByPlayer[player.id] || ''} onChange={(e) => setSelectedRoleByPlayer({ ...selectedRoleByPlayer, [player.id]: e.target.value })} style={inputStyle}>
+                      <option value="">-- Select role to assign --</option>
+                      {availableRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                    </select>
+                    <button onClick={() => assignRole(player.id)} disabled={!selectedRoleByPlayer[player.id]} style={secondaryBtnStyle}>Assign Role</button>
+                  </div>
 
-              <div style={{ display: 'grid', gap: 12 }}>
-                {player.roles.map((pr) => {
-                  const historyList = pr.history || [];
-                  const isHistoryOpen = !!openHistoryByPR[pr.playerRoleId];
-                  return (
-                    <div key={pr.playerRoleId} style={{ background: '#f9fafb', padding: 12, borderRadius: 8, border: '1px solid #e5e7eb' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <span style={{ fontWeight: 700, color: '#1d4ed8' }}>Role: {pr.roleName}</span>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button type="button" onClick={() => setOpenHistoryByPR({ ...openHistoryByPR, [pr.playerRoleId]: !isHistoryOpen })} style={secondaryBtnStyle}>
-                            {isHistoryOpen ? 'Hide History' : 'History (' + historyList.length + ')'}
-                          </button>
-                          <button onClick={() => removePlayerRole(pr.playerRoleId)} style={dangerBtnStyle}>Remove Role</button>
-                        </div>
-                      </div>
-                      <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
-                        {pr.attributes.map((attr) => {
-                          const val = getScoreValue(pr, attr);
-                          return (
-                            <div key={attr.attributeId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                              <span style={{ minWidth: 140 }}>{attr.attributeName}</span>
-                              <input type="range" min="1" max="10" value={val} onChange={(e) => handleScoreChange(pr.playerRoleId, attr.attributeId, e.target.value)} style={{ flex: 1 }} />
-                              <input type="number" min="1" max="10" value={val} onChange={(e) => handleScoreChange(pr.playerRoleId, attr.attributeId, e.target.value)} style={{ width: 54, padding: 4, textAlign: 'center' }} />
+                  <div style={{ display: 'grid', gap: 12 }}>
+                    {player.roles.map((pr) => {
+                      const historyList = pr.history || [];
+                      const isHistoryOpen = !!openHistoryByPR[pr.playerRoleId];
+                      return (
+                        <div key={pr.playerRoleId} style={{ background: '#f9fafb', padding: 12, borderRadius: 8, border: '1px solid #e5e7eb' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <span style={{ fontWeight: 700, color: '#1d4ed8' }}>Role: {pr.roleName}</span>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button type="button" onClick={() => setOpenHistoryByPR({ ...openHistoryByPR, [pr.playerRoleId]: !isHistoryOpen })} style={secondaryBtnStyle}>
+                                {isHistoryOpen ? 'Hide History' : 'History (' + historyList.length + ')'}
+                              </button>
+                              <button onClick={() => removePlayerRole(pr.playerRoleId)} style={dangerBtnStyle}>Remove Role</button>
                             </div>
-                          );
-                        })}
-                      </div>
-                      <button onClick={() => saveRatings(pr)} style={primaryBtnStyle}>Save {pr.roleName} Ratings</button>
-
-                      {isHistoryOpen && (
-                        <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #cbd5e1' }}>
-                          <strong style={{ fontSize: '0.9rem' }}>Previous Snapshots:</strong>
-                          {historyList.length === 0 ? (
-                            <p style={{ fontSize: '0.85rem', color: '#6b7280', margin: '4px 0 0' }}>No changes recorded yet.</p>
-                          ) : (
-                            historyList.map((snap) => (
-                              <div key={snap.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 6, padding: 8, marginTop: 6, fontSize: '0.85rem' }}>
-                                <div style={{ fontWeight: 600, marginBottom: 4 }}>Changed on: {new Date(snap.changedAt).toLocaleString()}</div>
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                  {snap.items.map((item, idx) => (
-                                    <span key={idx} style={{ background: '#f1f5f9', padding: '2px 8px', borderRadius: 4 }}>
-                                      {item.attributeName}: <strong>{item.score}</strong>
-                                    </span>
-                                  ))}
+                          </div>
+                          <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
+                            {pr.attributes.map((attr) => {
+                              const val = getScoreValue(pr, attr);
+                              return (
+                                <div key={attr.attributeId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                                  <span style={{ minWidth: 140 }}>{attr.attributeName}</span>
+                                  <input type="range" min="0" max="10" value={val} onChange={(e) => handleScoreChange(pr.playerRoleId, attr.attributeId, e.target.value)} style={{ flex: 1 }} />
+                                  <input type="number" min="0" max="10" value={val} onChange={(e) => handleScoreChange(pr.playerRoleId, attr.attributeId, e.target.value)} style={{ width: 54, padding: 4, textAlign: 'center' }} />
                                 </div>
-                              </div>
-                            ))
+                              );
+                            })}
+                          </div>
+                          <button onClick={() => saveRatings(pr)} style={primaryBtnStyle}>Save {pr.roleName} Ratings</button>
+
+                          {isHistoryOpen && (
+                            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #cbd5e1' }}>
+                              <strong style={{ fontSize: '0.9rem' }}>Previous Snapshots:</strong>
+                              {historyList.length === 0 ? (
+                                <p style={{ fontSize: '0.85rem', color: '#6b7280', margin: '4px 0 0' }}>No changes recorded yet.</p>
+                              ) : (
+                                historyList.map((snap) => (
+                                  <div key={snap.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 6, padding: 8, marginTop: 6, fontSize: '0.85rem' }}>
+                                    <div style={{ fontWeight: 600, marginBottom: 4 }}>Changed on: {new Date(snap.changedAt).toLocaleString()}</div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                      {snap.items.map((item, idx) => (
+                                        <span key={idx} style={{ background: '#f1f5f9', padding: '2px 8px', borderRadius: 4 }}>
+                                          {item.attributeName}: <strong>{item.score}</strong>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ))
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
@@ -490,6 +511,20 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
   if (roles.length === 0) {
     return <p style={{ color: '#6b7280' }}>No roles created yet. Create a role in Tab 1 first.</p>;
   }
+
+  const handleHeaderSort = (colKey, defaultDir = 'desc') => {
+    if (sortBy === colKey) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(colKey);
+      setSortDir(defaultDir);
+    }
+  };
+
+  const sortIndicator = (colKey) => {
+    if (sortBy !== colKey) return ' ↕';
+    return sortDir === 'desc' ? ' ▼' : ' ▲';
+  };
 
   const getAttributeFormScore = (player, attr) => {
     return (player.teamAssignments || []).reduce((sum, ta) => {
@@ -562,6 +597,7 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
     setHoveredSelectionId(null);
     await onRefresh();
   };
+
   if (selectedTab === 'all') {
     const allRows = players.map((p) => {
       const roleTotals = {};
@@ -597,31 +633,21 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
           ))}
         </div>
 
-        <div style={{ ...cardStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <strong style={{ fontSize: '1.15rem' }}>All Roles Summary</strong>
-            <span style={{ color: '#6b7280', marginLeft: 8 }}>({sortedAllRows.length} players)</span>
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <label style={{ fontSize: '0.9rem', fontWeight: 600 }}>Order by:</label>
-            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #9ca3af' }}>
-              <option value="overall">Overall Point</option>
-              <option value="name">Player Name</option>
-              {roles.map((r) => <option key={r.id} value={String(r.id)}>{r.name} Point</option>)}
-            </select>
-            <button type="button" onClick={() => setSortDir(sortDir === 'desc' ? 'asc' : 'desc')} style={secondaryBtnStyle}>
-              {sortDir === 'desc' ? 'High -> Low' : 'Low -> High'}
-            </button>
-          </div>
-        </div>
-
         <div style={{ overflowX: 'auto', border: '1px solid #d1d5db', borderRadius: 10 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
             <thead>
               <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
-                <th style={thStyle}>Player Name</th>
-                {roles.map((r) => <th key={r.id} style={thStyle}>{r.name}</th>)}
-                <th style={thStyle}>Overall Point</th>
+                <th onClick={() => handleHeaderSort('name', 'asc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
+                  Player Name{sortIndicator('name')}
+                </th>
+                {roles.map((r) => (
+                  <th key={r.id} onClick={() => handleHeaderSort(String(r.id), 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
+                    {r.name}{sortIndicator(String(r.id))}
+                  </th>
+                ))}
+                <th onClick={() => handleHeaderSort('overall', 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
+                  Overall Point{sortIndicator('overall')}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -698,35 +724,27 @@ function PlayersByRoleScreen({ roles, players, selections, onSelectPlayer, onRef
         ))}
       </div>
 
-      <div style={{ ...cardStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <strong style={{ fontSize: '1.15rem' }}>{activeRole.name}</strong>
-          <span style={{ color: '#6b7280', marginLeft: 8 }}>({sortedPlayers.length} players)</span>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <label style={{ fontSize: '0.9rem', fontWeight: 600 }}>Order by:</label>
-          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #9ca3af' }}>
-            <option value="total">Point</option>
-            <option value="name">Player Name</option>
-            <option value="bonus">Bonus</option>
-            <option value="form">Form</option>
-            {activeRole.attributes.map((attr) => <option key={attr.id} value={String(attr.id)}>{attr.name}</option>)}
-          </select>
-          <button type="button" onClick={() => setSortDir(sortDir === 'desc' ? 'asc' : 'desc')} style={secondaryBtnStyle}>
-            {sortDir === 'desc' ? 'High -> Low' : 'Low -> High'}
-          </button>
-        </div>
-      </div>
-
       <div style={{ overflow: 'visible', border: '1px solid #d1d5db', borderRadius: 10 }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
           <thead>
             <tr style={{ background: '#f3f4f6', borderBottom: '2px solid #e5e7eb', textAlign: 'left' }}>
-              <th style={thStyle}>Player Name</th>
-              {activeRole.attributes.map((attr) => <th key={attr.id} style={thStyle}>{attr.name}</th>)}
-              <th style={{ ...thStyle, color: '#166534' }}>Bonus</th>
-              <th style={{ ...thStyle, color: '#9a3412' }}>Form</th>
-              <th style={thStyle}>Point</th>
+              <th onClick={() => handleHeaderSort('name', 'asc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
+                Player Name{sortIndicator('name')}
+              </th>
+              {activeRole.attributes.map((attr) => (
+                <th key={attr.id} onClick={() => handleHeaderSort(String(attr.id), 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
+                  {attr.name}{sortIndicator(String(attr.id))}
+                </th>
+              ))}
+              <th onClick={() => handleHeaderSort('bonus', 'desc')} style={{ ...thStyle, color: '#166534', cursor: 'pointer', userSelect: 'none' }}>
+                Bonus{sortIndicator('bonus')}
+              </th>
+              <th onClick={() => handleHeaderSort('form', 'desc')} style={{ ...thStyle, color: '#9a3412', cursor: 'pointer', userSelect: 'none' }}>
+                Form{sortIndicator('form')}
+              </th>
+              <th onClick={() => handleHeaderSort('total', 'desc')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>
+                Point{sortIndicator('total')}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -821,6 +839,16 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
   const [ratingModal, setRatingModal] = useState(null);
   const [dragInfo, setDragInfo] = useState(null);
   const [dragOverSlot, setDragOverSlot] = useState(null);
+  const [expandedSelections, setExpandedSelections] = useState({});
+  const [expandedTeams, setExpandedTeams] = useState({});
+
+  const toggleSelectionFold = (selId) => {
+    setExpandedSelections((prev) => ({ ...prev, [selId]: !prev[selId] }));
+  };
+
+  const toggleTeamFold = (teamId) => {
+    setExpandedTeams((prev) => ({ ...prev, [teamId]: !prev[teamId] }));
+  };
 
   const getRolePointsForPlayer = (playerId, roleId) => {
     if (!roleId) return null;
@@ -907,6 +935,7 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
       scores: initialScores,
     });
   };
+
   const saveSelectionRatingPopup = async (e) => {
     e.preventDefault();
     if (!ratingModal) return;
@@ -1004,136 +1033,145 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
       </section>
 
       <h3>Selections ({selections.length})</h3>
-      <div style={{ display: 'grid', gap: 16 }}>
-        {selections.map((sel) => (
-          <div key={sel.id} style={{ ...cardStyle, opacity: sel.isActive ? 1 : 0.72 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-              <div>
-                <strong style={{ fontSize: '1.2rem' }}>{sel.name}</strong>
-                <span style={{ ...chipStyle, marginLeft: 8, background: sel.isActive ? '#dcfce7' : '#f3f4f6', color: sel.isActive ? '#166534' : '#4b5563' }}>
-                  {sel.isActive ? 'Active' : 'Inactive'}
-                </span>
+      <div style={{ display: 'grid', gap: 12 }}>
+        {selections.map((sel) => {
+          const isSelOpen = !!expandedSelections[sel.id];
+          return (
+            <div key={sel.id} style={{ ...cardStyle, opacity: sel.isActive ? 1 : 0.72 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => toggleSelectionFold(sel.id)}
+                    style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontSize: '1.15rem', fontWeight: 700, color: '#111827' }}
+                  >
+                    <span>{isSelOpen ? '▾' : '▸'}</span>
+                    <span>{sel.name}</span>
+                  </button>
+                  <span style={{ ...chipStyle, background: sel.isActive ? '#dcfce7' : '#f3f4f6', color: sel.isActive ? '#166534' : '#4b5563' }}>
+                    {sel.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                  <span style={{ fontSize: '0.82rem', color: '#6b7280' }}>({sel.teams.length} teams)</span>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button onClick={() => { setCopyModalSel(sel); setCopyName(sel.name + ' (Copy)'); }} style={secondaryBtnStyle}>Copy</button>
+                  <button onClick={() => toggleActive(sel)} style={secondaryBtnStyle}>{sel.isActive ? 'Mark Inactive' : 'Mark Active'}</button>
+                  <button onClick={() => deleteSelection(sel.id)} style={dangerBtnStyle}>Delete Selection</button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button onClick={() => { setCopyModalSel(sel); setCopyName(sel.name + ' (Copy)'); }} style={secondaryBtnStyle}>Copy</button>
-                <button onClick={() => toggleActive(sel)} style={secondaryBtnStyle}>{sel.isActive ? 'Mark Inactive' : 'Mark Active'}</button>
-                <button onClick={() => deleteSelection(sel.id)} style={dangerBtnStyle}>Delete Selection</button>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-              <input value={teamNameBySelection[sel.id] || ''} onChange={(e) => setTeamNameBySelection({ ...teamNameBySelection, [sel.id]: e.target.value })} placeholder="New team name..." style={inputStyle} />
-              <button onClick={() => addTeam(sel.id)} style={secondaryBtnStyle}>+ Add Team</button>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
-              {sel.teams.map((team) => (
-                <div key={team.id} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <strong>{team.name} ({team.players.length}/11)</strong>
-                    <button onClick={() => deleteTeam(team.id)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Delete Team</button>
-                  </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: 8 }}>
-                    Drag &amp; drop players to change or swap positions
+              {isSelOpen && (
+                <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #e5e7eb' }}>
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+                    <input value={teamNameBySelection[sel.id] || ''} onChange={(e) => setTeamNameBySelection({ ...teamNameBySelection, [sel.id]: e.target.value })} placeholder="New team name..." style={inputStyle} />
+                    <button onClick={() => addTeam(sel.id)} style={secondaryBtnStyle}>+ Add Team</button>
                   </div>
 
-                  <div style={{ display: 'grid', gap: 6 }}>
-                    {slots.map((pos) => {
-                      const tp = team.players.find((p) => p.position === pos);
-                      const slotKey = `${team.id}-${pos}`;
-                      const isOver = dragOverSlot === slotKey;
-
-                      if (!tp) {
-                        return (
-                          <div
-                            key={pos}
-                            onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
-                            onDragLeave={() => setDragOverSlot(null)}
-                            onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              background: isOver ? '#eff6ff' : '#fff',
-                              padding: '7px 10px',
-                              borderRadius: 6,
-                              border: isOver ? '2px dashed #2563eb' : '1px dashed #cbd5e1',
-                              color: '#94a3b8',
-                              fontSize: '0.88rem',
-                            }}
-                          >
-                            <strong style={{ minWidth: 26 }}>#{pos}</strong>
-                            <span>— Empty Slot —</span>
-                          </div>
-                        );
-                      }
-
-                      const battingRolePts = getRolePointsForPlayer(tp.playerId, tp.battingRoleId);
-                      const selectedRolePts = getRolePointsForPlayer(tp.playerId, tp.roleId);
-                      const showDistinctSelectedRole = tp.roleId && tp.roleId !== tp.battingRoleId;
-
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12, alignItems: 'start' }}>
+                    {sel.teams.map((team) => {
+                      const isTeamOpen = !!expandedTeams[team.id];
                       return (
-                        <div
-                          key={pos}
-                          draggable
-                          onDragStart={() => setDragInfo({ teamId: team.id, teamPlayerId: tp.teamPlayerId, fromPos: pos })}
-                          onDragEnd={() => { setDragInfo(null); setDragOverSlot(null); }}
-                          onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
-                          onDragLeave={() => setDragOverSlot(null)}
-                          onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            background: isOver ? '#eff6ff' : '#fff',
-                            padding: '7px 10px',
-                            borderRadius: 6,
-                            border: isOver ? '2px solid #2563eb' : '1px solid #e2e8f0',
-                            cursor: 'grab',
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                            <strong style={{ minWidth: 26, color: '#1e3a8a' }}>⋮⋮ #{pos}</strong>
-                            <div>
-                              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                                <button type="button" onClick={() => openSelectionRatingPopup(tp)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
-                                  {tp.playerName}
-                                </button>
-                                {tp.battingRoleName && (
-                                  <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e', fontSize: '0.75rem', padding: '2px 8px' }}>
-                                    {tp.battingRoleName}
-                                  </span>
-                                )}
-                                {showDistinctSelectedRole && tp.roleName && (
-                                  <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>
-                                    {tp.roleName}
-                                  </span>
-                                )}
+                        <div key={team.id} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: 12 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <button
+                              type="button"
+                              onClick={() => toggleTeamFold(team.id)}
+                              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.98rem', color: '#111827' }}
+                            >
+                              <span>{isTeamOpen ? '▾' : '▸'}</span>
+                              <span>{team.name} ({team.players.length}/11)</span>
+                            </button>
+                            <button onClick={() => deleteTeam(team.id)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Delete Team</button>
+                          </div>
+
+                          {isTeamOpen && (
+                            <div style={{ marginTop: 8 }}>
+                              <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: 8 }}>
+                                Drag &amp; drop players to change or swap positions
                               </div>
-                              <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 3 }}>
-                                {tp.battingRoleName && battingRolePts !== null && (
-                                  <span style={{ marginRight: 10 }}>{tp.battingRoleName} Point: <strong>{battingRolePts}</strong></span>
-                                )}
-                                {showDistinctSelectedRole && tp.roleName && selectedRolePts !== null && (
-                                  <span style={{ marginRight: 10 }}>{tp.roleName} Point: <strong>{selectedRolePts}</strong></span>
-                                )}
-                                {tp.performance > 0 && (
-                                  <span>Perf: <strong>{tp.performance}/10</strong></span>
-                                )}
+
+                              <div style={{ display: 'grid', gap: 6 }}>
+                                {slots.map((pos) => {
+                                  const tp = team.players.find((p) => p.position === pos);
+                                  const slotKey = `${team.id}-${pos}`;
+                                  const isOver = dragOverSlot === slotKey;
+
+                                  if (!tp) {
+                                    return (
+                                      <div
+                                        key={pos}
+                                        onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
+                                        onDragLeave={() => setDragOverSlot(null)}
+                                        onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
+                                        style={{ display: 'flex', alignItems: 'center', gap: 8, background: isOver ? '#eff6ff' : '#fff', padding: '7px 10px', borderRadius: 6, border: isOver ? '2px dashed #2563eb' : '1px dashed #cbd5e1', color: '#94a3b8', fontSize: '0.88rem' }}
+                                      >
+                                        <strong style={{ minWidth: 26 }}>#{pos}</strong>
+                                        <span>— Empty Slot —</span>
+                                      </div>
+                                    );
+                                  }
+
+                                  const battingRolePts = getRolePointsForPlayer(tp.playerId, tp.battingRoleId);
+                                  const selectedRolePts = getRolePointsForPlayer(tp.playerId, tp.roleId);
+                                  const showDistinctSelectedRole = tp.roleId && tp.roleId !== tp.battingRoleId;
+
+                                  return (
+                                    <div
+                                      key={pos}
+                                      draggable
+                                      onDragStart={() => setDragInfo({ teamId: team.id, teamPlayerId: tp.teamPlayerId, fromPos: pos })}
+                                      onDragEnd={() => { setDragInfo(null); setDragOverSlot(null); }}
+                                      onDragOver={(e) => { e.preventDefault(); setDragOverSlot(slotKey); }}
+                                      onDragLeave={() => setDragOverSlot(null)}
+                                      onDrop={(e) => { e.preventDefault(); handleDropOnSlot(team.id, pos); }}
+                                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: isOver ? '#eff6ff' : '#fff', padding: '7px 10px', borderRadius: 6, border: isOver ? '2px solid #2563eb' : '1px solid #e2e8f0', cursor: 'grab' }}
+                                    >
+                                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                                        <strong style={{ minWidth: 26, color: '#1e3a8a' }}>⋮⋮ #{pos}</strong>
+                                        <div>
+                                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                                            <button type="button" onClick={() => openSelectionRatingPopup(tp)} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+                                              {tp.playerName}
+                                            </button>
+                                            {tp.battingRoleName && (
+                                              <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e', fontSize: '0.75rem', padding: '2px 8px' }}>
+                                                {tp.battingRoleName}
+                                              </span>
+                                            )}
+                                            {showDistinctSelectedRole && tp.roleName && (
+                                              <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>
+                                                {tp.roleName}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 3 }}>
+                                            {tp.battingRoleName && battingRolePts !== null && (
+                                              <span style={{ marginRight: 10 }}>{tp.battingRoleName} Point: <strong>{battingRolePts}</strong></span>
+                                            )}
+                                            {showDistinctSelectedRole && tp.roleName && selectedRolePts !== null && (
+                                              <span style={{ marginRight: 10 }}>{tp.roleName} Point: <strong>{selectedRolePts}</strong></span>
+                                            )}
+                                            {tp.performance > 0 && (
+                                              <span>Perf: <strong>{tp.performance}/10</strong></span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <button onClick={() => removePlayerFromTeam(tp.teamPlayerId)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Remove</button>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
-                          </div>
-                          <button onClick={() => removePlayerFromTeam(tp.teamPlayerId)} style={{ ...dangerBtnStyle, padding: '2px 6px' }}>Remove</button>
+                          )}
                         </div>
                       );
                     })}
                   </div>
                 </div>
-              ))}
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {ratingModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: 16 }}>
@@ -1212,7 +1250,6 @@ function SelectionsScreen({ selections, roles, players, onRefresh }) {
     </div>
   );
 }
-
 
 const cardStyle = { border: '1px solid #d1d5db', borderRadius: 10, padding: 16, marginBottom: 16, background: '#fff' };
 const inputStyle = { flex: 1, width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 6, border: '1px solid #9ca3af' };
