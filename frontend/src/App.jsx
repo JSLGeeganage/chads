@@ -234,6 +234,7 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
   const [extraAttrByRole, setExtraAttrByRole] = useState({});
   const [selectedLinkByRole, setSelectedLinkByRole] = useState({});
   const [orderDraftByRole, setOrderDraftByRole] = useState({});
+  const [isBowlingRole, setIsBowlingRole] = useState(false);
 
   const addDraftAttr = () => {
     const trimmed = attrInput.trim();
@@ -253,6 +254,7 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
           name: roleName,
           attributes: draftAttrs,
           isBattingRole,
+          isBowlingRole,
           minPosition: isBattingRole ? Number(minPosition) : null,
           maxPosition: isBattingRole ? Number(maxPosition) : null,
           hiddenFromSelection,
@@ -266,6 +268,7 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
       setRoleName('');
       setDisplayOrder(0);
       setIsBattingRole(false);
+      setIsBowlingRole(false);
       setMinPosition(1);
       setMaxPosition(11);
       setHiddenFromSelection(false);
@@ -298,19 +301,24 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
     });
   };
 
-  const addRoleLink = (sourceRoleId) => {
+    const addRoleLink = (sourceRoleId) => {
     const targetRoleId = Number(selectedLinkByRole[sourceRoleId]);
     if (!targetRoleId) return;
     runAction(`link-role-${sourceRoleId}`, async () => {
-      await fetch(API_URL + '/api/roles/' + sourceRoleId + '/links', {
+      const res = await fetch(API_URL + '/api/roles/' + sourceRoleId + '/links', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetRoleId }),
       });
+      if (!res.ok) {
+        showPopup((await res.text()) || 'Unable to link role.', 'Cannot Link Role', 'error');
+        return;
+      }
       setSelectedLinkByRole({ ...selectedLinkByRole, [sourceRoleId]: '' });
       await onRefresh();
     });
   };
+
 
   const removeRoleLink = (linkId) => runAction(`unlink-${linkId}`, async () => {
     await fetch(API_URL + '/api/role-links/' + linkId, { method: 'DELETE' });
@@ -342,9 +350,27 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
           </div>
 
           <div style={{ marginBottom: 12, padding: 10, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', display: 'grid', gap: 10 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, cursor: 'pointer' }}>
-              <input type="checkbox" checked={isBattingRole} onChange={(e) => setIsBattingRole(e.target.checked)} />
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={isBattingRole}
+                onChange={(e) => {
+                  setIsBattingRole(e.target.checked);
+                  if (e.target.checked) setIsBowlingRole(false);
+                }}
+              />
               Is Batting Role (position range 1–11, non-overlapping)
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={isBowlingRole}
+                onChange={(e) => {
+                  setIsBowlingRole(e.target.checked);
+                  if (e.target.checked) setIsBattingRole(false);
+                }}
+              />
+              Is Bowling Role
             </label>
             {isBattingRole && (
               <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
@@ -388,8 +414,8 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
       <h3>Existing Roles ({roles.length})</h3>
       <div style={{ display: 'grid', gap: 12 }}>
         {roles.map((role) => {
-          const linkedList = role.linkedRoles || [];
-          const alreadyLinkedIds = new Set(linkedList.map((l) => l.roleId));
+                    const linkedList = role.linkedRoles || role.LinkedRoles || [];
+          const alreadyLinkedIds = new Set(linkedList.map((l) => l.roleId ?? l.RoleId));
           const linkableRoles = roles.filter((r) => r.id !== role.id && !alreadyLinkedIds.has(r.id));
           return (
             <div key={role.id} style={cardStyle}>
@@ -400,8 +426,8 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
                   {role.isBattingRole && (
                     <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e' }}>Batting Role (Pos {role.minPosition}–{role.maxPosition})</span>
                   )}
-                  {role.hiddenFromSelection && (
-                    <span style={{ ...chipStyle, background: '#f3f4f6', color: '#4b5563' }}>Hidden from Selection</span>
+                  {role.isBowlingRole && (
+                    <span style={{ ...chipStyle, background: '#e0f2fe', color: '#075985' }}>Bowling Role</span>
                   )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -424,11 +450,16 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
                 <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: 6 }}>Linked Bonus Roles (one-way sum added to {role.name}):</div>
                 {linkedList.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                    {linkedList.map((lnk) => (
-                      <span key={lnk.linkId} style={{ ...chipStyle, background: '#dcfce7', color: '#166534' }}>
-                        + {lnk.RoleName || lnk.roleName} <button type="button" disabled={isBusy} onClick={() => removeRoleLink(lnk.linkId)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold', color: '#166534' }}>x</button>
-                      </span>
-                    ))}
+                                        {linkedList.map((lnk) => {
+                      const lId = lnk.linkId ?? lnk.LinkId;
+                      const lName = lnk.roleName ?? lnk.RoleName;
+                      return (
+                        <span key={lId} style={{ ...chipStyle, background: '#dcfce7', color: '#166534' }}>
+                          + {lName} <button type="button" disabled={isBusy} onClick={() => removeRoleLink(lId)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 'bold', color: '#166534' }}>x</button>
+                        </span>
+                      );
+                    })}
+
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -446,11 +477,10 @@ function RolesScreen({ roles, onRefresh, isBusy, activeAction, runAction, showPo
     </div>
   );
 }
+
 function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefresh, isBusy, activeAction, runAction, showPopup, showConfirm }) {
   const [playerName, setPlayerName] = useState('');
   const [selectedRoleByPlayer, setSelectedRoleByPlayer] = useState({});
-  const [draftScores, setDraftScores] = useState({});
-  const [openHistoryByPR, setOpenHistoryByPR] = useState({});
   const [expandedPlayers, setExpandedPlayers] = useState({});
 
   const visiblePlayers = focusedPlayerId ? players.filter((p) => p.id === focusedPlayerId) : players;
@@ -485,26 +515,21 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     });
   };
 
-  const getScoreValue = (pr, attr) => draftScores[pr.playerRoleId]?.[attr.attributeId] ?? attr.score;
-
-  const handleScoreChange = (playerRoleId, attributeId, value) => {
-    const num = Math.max(0, Math.min(10, Number(value) || 0));
-    setDraftScores((prev) => ({
-      ...prev,
-      [playerRoleId]: { ...(prev[playerRoleId] || {}), [attributeId]: num },
-    }));
-  };
-
-  const saveRatings = (pr) => runAction(`save-ratings-${pr.playerRoleId}`, async () => {
-    const payload = pr.attributes.map((attr) => ({ attributeId: attr.attributeId, score: getScoreValue(pr, attr) }));
-    await fetch(API_URL + '/api/player-roles/' + pr.playerRoleId + '/ratings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+  const updateChoice = (playerRoleId, choiceValue) => {
+    const choiceType = choiceValue === '' ? null : Number(choiceValue);
+    runAction(`choice-${playerRoleId}`, async () => {
+      const res = await fetch(`${API_URL}/api/player-roles/${playerRoleId}/choice`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ choiceType }),
+      });
+      if (!res.ok) {
+        showPopup(await res.text(), 'Choice Conflict', 'error');
+        return;
+      }
+      await onRefresh();
     });
-    await onRefresh();
-    showPopup('Ratings saved and snapshot recorded!', 'Ratings Saved', 'success');
-  });
+  };
 
   const removePlayerRole = (id) => runAction(`rem-pr-${id}`, async () => {
     await fetch(API_URL + '/api/player-roles/' + id, { method: 'DELETE' });
@@ -520,6 +545,7 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
       });
     }, 'Delete Player');
   };
+
   return (
     <div>
       {focusedPlayerId ? (
@@ -571,60 +597,35 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
                     </button>
                   </div>
 
-                  <div style={{ display: 'grid', gap: 12 }}>
+                  <div style={{ display: 'grid', gap: 10 }}>
                     {player.roles.map((pr) => {
-                      const historyList = pr.history || [];
-                      const isHistoryOpen = !!openHistoryByPR[pr.playerRoleId];
+                      const canHaveChoice = pr.isBattingRole || pr.isBowlingRole;
+                      const choiceBg = pr.choiceType === 1 ? '#86efac' : pr.choiceType === 2 ? '#dcfce7' : '#f9fafb';
                       return (
-                        <div key={pr.playerRoleId} style={{ background: '#f9fafb', padding: 12, borderRadius: 8, border: '1px solid #e5e7eb' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                            <span style={{ fontWeight: 700, color: '#1d4ed8' }}>Role: {pr.roleName}</span>
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <button type="button" onClick={() => setOpenHistoryByPR({ ...openHistoryByPR, [pr.playerRoleId]: !isHistoryOpen })} style={secondaryBtnStyle}>
-                                {isHistoryOpen ? 'Hide History' : 'History (' + historyList.length + ')'}
-                              </button>
-                              <button disabled={isBusy} onClick={() => removePlayerRole(pr.playerRoleId)} style={dangerBtnStyle}>
-                                {activeAction === `rem-pr-${pr.playerRoleId}` ? 'Removing...' : 'Remove Role'}
-                              </button>
-                            </div>
+                        <div key={pr.playerRoleId} style={{ background: choiceBg, padding: '10px 12px', borderRadius: 8, border: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700, color: '#1d4ed8' }}>{pr.roleName}</span>
+                            {pr.isBattingRole && <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e', fontSize: '0.75rem' }}>Batting</span>}
+                            {pr.isBowlingRole && <span style={{ ...chipStyle, background: '#e0f2fe', color: '#075985', fontSize: '0.75rem' }}>Bowling</span>}
                           </div>
-                          <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
-                            {pr.attributes.map((attr) => {
-                              const val = getScoreValue(pr, attr);
-                              return (
-                                <div key={attr.attributeId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                                  <span style={{ minWidth: 140 }}>{attr.attributeName}</span>
-                                  <input type="range" min="0" max="10" value={val} onChange={(e) => handleScoreChange(pr.playerRoleId, attr.attributeId, e.target.value)} style={{ flex: 1 }} />
-                                  <input type="number" min="0" max="10" value={val} onChange={(e) => handleScoreChange(pr.playerRoleId, attr.attributeId, e.target.value)} style={{ width: 54, padding: 4, textAlign: 'center' }} />
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <button disabled={isBusy} onClick={() => saveRatings(pr)} style={primaryBtnStyle}>
-                            {activeAction === `save-ratings-${pr.playerRoleId}` ? 'Saving...' : `Save ${pr.roleName} Ratings`}
-                          </button>
 
-                          {isHistoryOpen && (
-                            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #cbd5e1' }}>
-                              <strong style={{ fontSize: '0.9rem' }}>Previous Snapshots:</strong>
-                              {historyList.length === 0 ? (
-                                <p style={{ fontSize: '0.85rem', color: '#6b7280', margin: '4px 0 0' }}>No changes recorded yet.</p>
-                              ) : (
-                                historyList.map((snap) => (
-                                  <div key={snap.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 6, padding: 8, marginTop: 6, fontSize: '0.85rem' }}>
-                                    <div style={{ fontWeight: 600, marginBottom: 4 }}>Changed on: {new Date(snap.changedAt).toLocaleString()}</div>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                      {snap.items.map((item, idx) => (
-                                        <span key={idx} style={{ background: '#f1f5f9', padding: '2px 8px', borderRadius: 4 }}>
-                                          {item.attributeName}: <strong>{item.score}</strong>
-                                        </span>
-                                      ))}
-                                    </div>
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            {canHaveChoice && (
+                              <select
+                                disabled={isBusy}
+                                value={pr.choiceType ?? ''}
+                                onChange={(e) => updateChoice(pr.playerRoleId, e.target.value)}
+                                style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #9ca3af', fontWeight: 600, background: '#fff' }}
+                              >
+                                <option value="">No Choice</option>
+                                <option value="1">1st Choice</option>
+                                <option value="2">2nd Choice</option>
+                              </select>
+                            )}
+                            <button disabled={isBusy} onClick={() => removePlayerRole(pr.playerRoleId)} style={dangerBtnStyle}>
+                              {activeAction === `rem-pr-${pr.playerRoleId}` ? 'Removing...' : 'Remove Role'}
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -638,6 +639,8 @@ function PlayersScreen({ players, roles, focusedPlayerId, onClearFocus, onRefres
     </div>
   );
 }
+
+
 function PlayersByRoleScreen({ roles, players, selections, onRefresh, isBusy, activeAction, runAction, showPopup, currentUser }) {
   const [selectedTab, setSelectedTab] = useState('all');
   const [sortBy, setSortBy] = useState('overall');
@@ -832,16 +835,20 @@ function PlayersByRoleScreen({ roles, players, selections, onRefresh, isBusy, ac
     );
 
   if (selectedTab === 'all') {
-    const allRows = players.map((p) => {
+      const allRows = players.map((p) => {
       const roleTotals = {};
+      const roleChoices = {};
       let overallTotal = 0;
       for (const r of roles) {
+        const pr = p.roles.find((x) => x.roleId === r.id);
+        roleChoices[r.id] = pr?.choiceType ?? null;
         const val = getPlayerRoleTotal(p, r);
         roleTotals[r.id] = val;
         if (val !== null) overallTotal += val;
       }
-      return { playerId: p.id, playerName: p.name, roleTotals, overallTotal: Math.round(overallTotal * 100) / 100 };
+      return { playerId: p.id, playerName: p.name, roleTotals, roleChoices, overallTotal: Math.round(overallTotal * 100) / 100 };
     });
+
 
     const sortedAllRows = [...allRows].sort((a, b) => {
       let cmp = 0;
@@ -885,9 +892,17 @@ function PlayersByRoleScreen({ roles, players, selections, onRefresh, isBusy, ac
                       {row.playerName}
                     </button>
                   </td>
-                  {roles.map((r) => (
-                    <td key={r.id} style={tdStyle}>{row.roleTotals[r.id] !== null ? row.roleTotals[r.id] : '-'}</td>
-                  ))}
+                  {roles.map((r) => {
+                    const choice = row.roleChoices[r.id];
+                    const cellBg = choice === 1 ? '#86efac' : choice === 2 ? '#dcfce7' : 'transparent';
+
+                    return (
+                      <td key={r.id} style={{ ...tdStyle, background: cellBg }}>
+                        {row.roleTotals[r.id] !== null ? row.roleTotals[r.id] : '-'}
+                      </td>
+                    );
+                  })}
+
                   <td style={{ ...tdStyle, fontWeight: 700 }}>{row.overallTotal}</td>
                 </tr>
               ))}
@@ -1299,6 +1314,20 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
                                       </div>
                                     );
                                   }
+                                  const slotPlayer = players.find((p) => p.id === tp.playerId);
+                                  const battingChoice = slotPlayer?.roles.find((r) => r.roleId === tp.battingRoleId)?.choiceType ?? null;
+                                  const selectedChoice = slotPlayer?.roles.find((r) => r.roleId === tp.roleId)?.choiceType ?? null;
+
+                                 const getRoleBadgeStyle = (choice, defaultBg, defaultColor) => {
+  if (choice === 1) return { background: '#86efac', color: '#14532d' };
+  if (choice === 2) return { background: '#dcfce7', color: '#166534' };
+  return { background: defaultBg, color: defaultColor };
+};
+
+
+                                  const battingBadgeColors = getRoleBadgeStyle(battingChoice, '#fef3c7', '#92400e');
+                                  const selectedBadgeColors = getRoleBadgeStyle(selectedChoice, '#e0e7ff', '#1e3a8a');
+
                                   const battingRolePts = getRolePointsForPlayer(tp.playerId, tp.battingRoleId);
                                   const selectedRolePts = getRolePointsForPlayer(tp.playerId, tp.roleId);
                                   const showDistinctSelectedRole = tp.roleId && tp.roleId !== tp.battingRoleId;
@@ -1313,10 +1342,14 @@ function SelectionsScreen({ selections, roles, players, onRefresh, isBusy, activ
                                               {tp.playerName}
                                             </button>
                                             {tp.battingRoleName && (
-                                              <span style={{ ...chipStyle, background: '#fef3c7', color: '#92400e', fontSize: '0.75rem', padding: '2px 8px' }}>{tp.battingRoleName}</span>
+                                              <span style={{ ...chipStyle, ...battingBadgeColors, fontSize: '0.75rem', padding: '2px 8px' }}>
+                                                {tp.battingRoleName}
+                                              </span>
                                             )}
                                             {showDistinctSelectedRole && tp.roleName && (
-                                              <span style={{ ...chipStyle, fontSize: '0.75rem', padding: '2px 8px' }}>{tp.roleName}</span>
+                                              <span style={{ ...chipStyle, ...selectedBadgeColors, fontSize: '0.75rem', padding: '2px 8px' }}>
+                                                {tp.roleName}
+                                              </span>
                                             )}
                                           </div>
                                           <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 3 }}>

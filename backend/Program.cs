@@ -109,6 +109,13 @@ using (var scope = app.Services.CreateScope())
             "ActionText" TEXT NOT NULL,
             "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+
+        ALTER TABLE "Roles" ADD COLUMN IF NOT EXISTS "IsBowlingRole" BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE "PlayerRoles" ADD COLUMN IF NOT EXISTS "ChoiceType" INT;
+
+        DROP TABLE IF EXISTS "RatingSnapshotItems";
+        DROP TABLE IF EXISTS "RatingSnapshots";
+
     """);
 }
 
@@ -137,11 +144,12 @@ app.MapGet("/api/roles", async (AppDbContext db) =>
             .ThenInclude(rl => rl.TargetRole)
         .OrderBy(r => r.DisplayOrder)
         .ThenBy(r => r.Id)
-        .Select(r => new
+                .Select(r => new
         {
             r.Id,
             r.Name,
             r.IsBattingRole,
+            r.IsBowlingRole,
             r.MinPosition,
             r.MaxPosition,
             r.HiddenFromSelection,
@@ -162,6 +170,8 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
 {
     if (string.IsNullOrWhiteSpace(dto.Name))
         return Results.BadRequest("Role name is required.");
+    if (dto.IsBattingRole && dto.IsBowlingRole)
+        return Results.BadRequest("A role cannot be both a Batting Role and a Bowling Role.");
 
     int? minPos = null;
     int? maxPos = null;
@@ -188,6 +198,7 @@ app.MapPost("/api/roles", async (CreateRoleDto dto, AppDbContext db) =>
     {
         Name = dto.Name.Trim(),
         IsBattingRole = dto.IsBattingRole,
+        IsBowlingRole = dto.IsBowlingRole,
         MinPosition = minPos,
         MaxPosition = maxPos,
         HiddenFromSelection = dto.HiddenFromSelection,
@@ -229,13 +240,18 @@ app.MapPost("/api/roles/{sourceRoleId:int}/links", async (int sourceRoleId, Crea
     if (sourceRoleId == dto.TargetRoleId)
         return Results.BadRequest("A role cannot link to itself.");
 
+    var sourceRole = await db.Roles.FindAsync(sourceRoleId);
+    var targetRole = await db.Roles.FindAsync(dto.TargetRoleId);
+    if (sourceRole is null || targetRole is null)
+        return Results.NotFound("Source or target role not found.");
+
     var exists = await db.RoleLinks.AnyAsync(rl => rl.SourceRoleId == sourceRoleId && rl.TargetRoleId == dto.TargetRoleId);
     if (exists) return Results.BadRequest("Role is already linked.");
 
     var link = new RoleLink { SourceRoleId = sourceRoleId, TargetRoleId = dto.TargetRoleId };
     db.RoleLinks.Add(link);
     await db.SaveChangesAsync();
-    return Results.Created("/api/role-links/" + link.Id, link);
+    return Results.Created("/api/role-links/" + link.Id, new { LinkId = link.Id, RoleId = targetRole.Id, RoleName = targetRole.Name });
 });
 
 app.MapDelete("/api/role-links/{linkId:int}", async (int linkId, AppDbContext db) =>
@@ -267,9 +283,6 @@ app.MapGet("/api/players", async (AppDbContext db) =>
                 .ThenInclude(r => r.Attributes)
         .Include(p => p.PlayerRoles)
             .ThenInclude(pr => pr.Ratings)
-        .Include(p => p.PlayerRoles)
-            .ThenInclude(pr => pr.Snapshots)
-                .ThenInclude(s => s.Items)
         .Include(p => p.TeamAssignments)
             .ThenInclude(tp => tp.Team)
                 .ThenInclude(t => t.Selection)
@@ -290,6 +303,9 @@ app.MapGet("/api/players", async (AppDbContext db) =>
                 PlayerRoleId = pr.Id,
                 pr.RoleId,
                 RoleName = pr.Role.Name,
+                IsBattingRole = pr.Role.IsBattingRole,
+                IsBowlingRole = pr.Role.IsBowlingRole,
+                pr.ChoiceType,
                 DisplayOrder = pr.Role.DisplayOrder,
                 Attributes = pr.Role.Attributes.Select(attr =>
                 {
@@ -313,17 +329,9 @@ app.MapGet("/api/players", async (AppDbContext db) =>
                             .Where(ur => ur.PlayerRoleId == pr.Id && ur.RoleAttributeId == attr.Id)
                             .ToDictionary(ur => ur.UserToken, ur => ur.Score)
                     };
-                }).ToList(),
-                History = pr.Snapshots
-                    .OrderByDescending(s => s.ChangedAt)
-                    .Select(s => new
-                    {
-                        s.Id,
-                        s.ChangedAt,
-                        Items = s.Items.Select(i => new { i.AttributeName, i.Score }).ToList()
-                    }).ToList()
+                }).ToList()
             }).ToList(),
-       TeamAssignments = p.TeamAssignments.Select(tp => new
+        TeamAssignments = p.TeamAssignments.Select(tp => new
         {
             TeamPlayerId = tp.Id,
             TeamId = tp.SelectionTeamId,
@@ -342,6 +350,8 @@ app.MapGet("/api/players", async (AppDbContext db) =>
 
     return Results.Ok(result);
 });
+
+
 app.MapPost("/api/players", async (CreatePlayerDto dto, AppDbContext db) =>
 {
     if (string.IsNullOrWhiteSpace(dto.Name))
@@ -381,51 +391,6 @@ app.MapPost("/api/players/{playerId:int}/roles", async (int playerId, AssignRole
     db.PlayerRoles.Add(playerRole);
     await db.SaveChangesAsync();
     return Results.Created("/api/player-roles/" + playerRole.Id, new { playerRole.Id });
-});
-
-app.MapPut("/api/player-roles/{playerRoleId:int}/ratings", async (int playerRoleId, List<AttributeRatingInputDto> items, AppDbContext db) =>
-{
-    var pr = await db.PlayerRoles
-        .Include(x => x.Role)
-            .ThenInclude(r => r.Attributes)
-        .Include(x => x.Ratings)
-        .FirstOrDefaultAsync(x => x.Id == playerRoleId);
-
-    if (pr is null) return Results.NotFound();
-
-    var snapshot = new RatingSnapshot
-    {
-        PlayerRoleId = playerRoleId,
-        ChangedAt = DateTime.UtcNow,
-        Items = pr.Role.Attributes.Select(attr => new RatingSnapshotItem
-        {
-            AttributeName = attr.Name,
-            Score = pr.Ratings.FirstOrDefault(r => r.RoleAttributeId == attr.Id)?.Score ?? 0
-        }).ToList()
-    };
-    db.RatingSnapshots.Add(snapshot);
-
-    foreach (var item in items)
-    {
-        var clamped = Math.Clamp(item.Score, 0, 10);
-        var rating = pr.Ratings.FirstOrDefault(r => r.RoleAttributeId == item.AttributeId);
-        if (rating is not null)
-        {
-            rating.Score = clamped;
-        }
-        else
-        {
-            db.PlayerAttributeRatings.Add(new PlayerAttributeRating
-            {
-                PlayerRoleId = playerRoleId,
-                RoleAttributeId = item.AttributeId,
-                Score = clamped
-            });
-        }
-    }
-
-    await db.SaveChangesAsync();
-    return Results.NoContent();
 });
 
 app.MapPut("/api/users/{token}/player-roles/{playerRoleId:int}/ratings", async (string token, int playerRoleId, List<AttributeRatingInputDto> items, AppDbContext db) =>
@@ -487,6 +452,43 @@ app.MapPut("/api/users/{token}/player-roles/{playerRoleId:int}/ratings", async (
 
     await db.SaveChangesAsync();
     return Results.Ok();
+});
+
+app.MapPut("/api/player-roles/{id:int}/choice", async (int id, UpdatePlayerRoleChoiceDto dto, AppDbContext db) =>
+{
+    if (dto.ChoiceType is not null && dto.ChoiceType != 1 && dto.ChoiceType != 2)
+        return Results.BadRequest("ChoiceType must be 1 (1st Choice), 2 (2nd Choice), or null.");
+
+    var pr = await db.PlayerRoles
+        .Include(x => x.Role)
+        .FirstOrDefaultAsync(x => x.Id == id);
+    if (pr is null) return Results.NotFound("Player role not found.");
+
+    if (dto.ChoiceType is int choice)
+    {
+        if (!pr.Role.IsBattingRole && !pr.Role.IsBowlingRole)
+            return Results.BadRequest("Only Batting or Bowling roles can be marked as 1st or 2nd Choice.");
+
+        var siblingRoles = await db.PlayerRoles
+            .Include(x => x.Role)
+            .Where(x => x.PlayerId == pr.PlayerId && x.Id != pr.Id && x.ChoiceType == choice)
+            .ToListAsync();
+
+        bool conflict = pr.Role.IsBattingRole
+            ? siblingRoles.Any(x => x.Role.IsBattingRole)
+            : siblingRoles.Any(x => x.Role.IsBowlingRole);
+
+        if (conflict)
+        {
+            string category = pr.Role.IsBattingRole ? "Batting" : "Bowling";
+            string label = choice == 1 ? "1st Choice" : "2nd Choice";
+            return Results.BadRequest($"This player already has a {label} for {category} roles. Clear the existing one first.");
+        }
+    }
+
+    pr.ChoiceType = dto.ChoiceType;
+    await db.SaveChangesAsync();
+    return Results.NoContent();
 });
 
 
@@ -1148,8 +1150,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Player> Players => Set<Player>();
     public DbSet<PlayerRole> PlayerRoles => Set<PlayerRole>();
     public DbSet<PlayerAttributeRating> PlayerAttributeRatings => Set<PlayerAttributeRating>();
-    public DbSet<RatingSnapshot> RatingSnapshots => Set<RatingSnapshot>();
-    public DbSet<RatingSnapshotItem> RatingSnapshotItems => Set<RatingSnapshotItem>();
     public DbSet<Selection> Selections => Set<Selection>();
     public DbSet<SelectionTeam> SelectionTeams => Set<SelectionTeam>();
     public DbSet<TeamPlayer> TeamPlayers => Set<TeamPlayer>();
@@ -1164,6 +1164,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<TeamPlayer>()
             .Property(tp => tp.SelectionTeamId)
             .HasColumnName("TeamId");
+
+        modelBuilder.Entity<RoleLink>()
+            .HasOne<Role>()
+            .WithMany(r => r.LinkedRoles)
+            .HasForeignKey(rl => rl.SourceRoleId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<RoleLink>()
+            .HasOne(rl => rl.TargetRole)
+            .WithMany()
+            .HasForeignKey(rl => rl.TargetRoleId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }
 
@@ -1178,6 +1190,7 @@ public class Role
     public int DisplayOrder { get; set; }
     public List<RoleAttribute> Attributes { get; set; } = [];
     public List<RoleLink> LinkedRoles { get; set; } = [];
+    public bool IsBowlingRole { get; set; }
 }
 
 public class RoleAttribute
@@ -1209,31 +1222,16 @@ public class PlayerRole
     public int PlayerId { get; set; }
     public int RoleId { get; set; }
     public Role Role { get; set; } = null!;
+    public int? ChoiceType { get; set; }
     public List<PlayerAttributeRating> Ratings { get; set; } = [];
-    public List<RatingSnapshot> Snapshots { get; set; } = [];
 }
+
 
 public class PlayerAttributeRating
 {
     public int Id { get; set; }
     public int PlayerRoleId { get; set; }
     public int RoleAttributeId { get; set; }
-    public int Score { get; set; }
-}
-
-public class RatingSnapshot
-{
-    public int Id { get; set; }
-    public int PlayerRoleId { get; set; }
-    public DateTime ChangedAt { get; set; } = DateTime.UtcNow;
-    public List<RatingSnapshotItem> Items { get; set; } = [];
-}
-
-public class RatingSnapshotItem
-{
-    public int Id { get; set; }
-    public int RatingSnapshotId { get; set; }
-    public string AttributeName { get; set; } = string.Empty;
     public int Score { get; set; }
 }
 
@@ -1311,8 +1309,8 @@ public class SelectionLog
     public string ActionText { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
-public record CreateRoleDto(string Name, List<string> Attributes, bool IsBattingRole = false, int? MinPosition = null, int? MaxPosition = null, bool HiddenFromSelection = false, int DisplayOrder = 0);
-public record UpdateRoleOrderDto(int DisplayOrder);
+public record CreateRoleDto(string Name, List<string> Attributes, bool IsBattingRole = false, bool IsBowlingRole = false, int? MinPosition = null, int? MaxPosition = null, bool HiddenFromSelection = false, int DisplayOrder = 0);
+public record UpdatePlayerRoleChoiceDto(int? ChoiceType);
 public record CreateAttributeDto(string Name);
 public record CreateRoleLinkDto(int TargetRoleId);
 public record CreatePlayerDto(string Name);
@@ -1331,3 +1329,5 @@ public record UpdateUserStatusDto(bool IsActive);
 public record UpdateUserAdminDto(bool IsAdmin);
 public record RegisterUserDto(string Token, string Username, string Password);
 public record UserLoginDto(string Username, string Password);
+public record UpdateRoleOrderDto(int DisplayOrder);
+
